@@ -1,0 +1,429 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Booking;
+use App\Models\BookingItem;
+use App\Models\Event;
+use App\Models\TicketType;
+use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+use Tests\TestCase;
+
+class TicketTypeManagementTest extends TestCase
+{
+    private const TEST_DATABASE = 'event_ticket_booking_relationship_test';
+
+    private bool $testTransactionStarted = false;
+
+    private string $previousDefaultConnection;
+
+    private string $runIdentifier;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->runIdentifier = bin2hex(random_bytes(6));
+        $this->previousDefaultConnection = config('database.default');
+
+        $host = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_HOST');
+        $port = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_PORT');
+        $database = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_DATABASE');
+
+        if ($host !== '127.0.0.1' || $database !== self::TEST_DATABASE || ! ctype_digit($port)) {
+            throw new RuntimeException('Ticket type tests require the isolated local test database.');
+        }
+
+        $connection = config('database.connections.mysql');
+        $connection['url'] = null;
+        $connection['host'] = $host;
+        $connection['port'] = $port;
+        $connection['database'] = $database;
+        $connection['username'] = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_USERNAME');
+        $connection['password'] = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_PASSWORD');
+
+        Config::set('database.connections.mysql', $connection);
+        Config::set('database.default', 'mysql');
+        DB::purge('mysql');
+        DB::setDefaultConnection('mysql');
+
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            throw new RuntimeException('Ticket type tests must use the MySQL driver.');
+        }
+
+        $actualDatabase = DB::selectOne('SELECT DATABASE() AS database_name')->database_name;
+        if ($actualDatabase !== self::TEST_DATABASE) {
+            throw new RuntimeException('Ticket type tests connected to an unexpected database.');
+        }
+
+        DB::beginTransaction();
+        $this->testTransactionStarted = true;
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->testTransactionStarted) {
+            DB::rollBack();
+        }
+
+        DB::setDefaultConnection($this->previousDefaultConnection);
+        Config::set('database.default', $this->previousDefaultConnection);
+
+        parent::tearDown();
+    }
+
+    public function test_admin_can_create_ticket_type_for_the_route_event(): void
+    {
+        $admin = $this->createAdmin();
+        $event = $this->createEvent('DRAFT');
+        $otherEvent = $this->createEvent('PUBLISHED');
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput())
+            ->assertCreated()
+            ->assertJsonPath('data.ticket_type.event_id', $event->id)
+            ->assertJsonPath('data.ticket_type.status', 'ACTIVE')
+            ->assertJsonPath('data.ticket_type.available_quantity', 10);
+
+        $this->assertDatabaseHas('ticket_types', [
+            'event_id' => $event->id,
+            'name' => 'General Admission',
+            'reserved_quantity' => 0,
+            'sold_quantity' => 0,
+        ]);
+
+        $this->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput([
+            'event_id' => $otherEvent->id,
+        ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['event_id']);
+    }
+
+    public function test_normal_user_cannot_manage_ticket_types_and_guest_is_unauthenticated(): void
+    {
+        $event = $this->createEvent('DRAFT');
+        $ticketType = $this->createTicketType($event);
+        $user = User::factory()->create();
+
+        $this->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput())
+            ->assertUnauthorized();
+        $this->getJson("/api/v1/admin/events/{$event->id}/ticket-types")
+            ->assertUnauthorized();
+        $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", ['name' => 'Denied'])
+            ->assertUnauthorized();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput())
+            ->assertForbidden();
+        $this->getJson("/api/v1/admin/events/{$event->id}/ticket-types")
+            ->assertForbidden();
+        $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", ['name' => 'Denied'])
+            ->assertForbidden();
+    }
+
+    public function test_admin_list_is_scoped_to_the_requested_event_and_includes_inventory(): void
+    {
+        $admin = $this->createAdmin();
+        $event = $this->createEvent('DRAFT');
+        $otherEvent = $this->createEvent('DRAFT');
+        $ticketType = $this->createTicketType($event, [
+            'total_quantity' => 8,
+            'reserved_quantity' => 2,
+            'sold_quantity' => 1,
+        ]);
+        $this->createTicketType($otherEvent, ['name' => 'Other Event Ticket']);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/v1/admin/events/{$event->id}/ticket-types")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.ticket_types')
+            ->assertJsonPath('data.ticket_types.0.id', $ticketType->id)
+            ->assertJsonPath('data.ticket_types.0.total_quantity', 8)
+            ->assertJsonPath('data.ticket_types.0.reserved_quantity', 2)
+            ->assertJsonPath('data.ticket_types.0.sold_quantity', 1)
+            ->assertJsonPath('data.ticket_types.0.available_quantity', 5);
+    }
+
+    public function test_admin_update_preserves_inventory_and_can_change_status(): void
+    {
+        $admin = $this->createAdmin();
+        $event = $this->createEvent('PUBLISHED');
+        $ticketType = $this->createTicketType($event, [
+            'total_quantity' => 10,
+            'reserved_quantity' => 2,
+            'sold_quantity' => 3,
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", [
+                'name' => 'Updated Ticket',
+                'price' => 18.50,
+                'status' => 'INACTIVE',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.ticket_type.name', 'Updated Ticket')
+            ->assertJsonPath('data.ticket_type.status', 'INACTIVE')
+            ->assertJsonPath('data.ticket_type.available_quantity', 5);
+
+        $this->assertDatabaseHas('ticket_types', [
+            'id' => $ticketType->id,
+            'total_quantity' => 10,
+            'reserved_quantity' => 2,
+            'sold_quantity' => 3,
+        ]);
+
+        $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", [
+            'reserved_quantity' => 0,
+            'sold_quantity' => 0,
+            'event_id' => $event->id + 1,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['event_id', 'reserved_quantity', 'sold_quantity']);
+
+        $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", [
+            'status' => 'ACTIVE',
+        ])->assertOk()->assertJsonPath('data.ticket_type.status', 'ACTIVE');
+    }
+
+    public function test_negative_price_zero_quantity_and_client_inventory_fields_are_rejected(): void
+    {
+        $admin = $this->createAdmin();
+        $event = $this->createEvent('DRAFT');
+        $this->actingAs($admin, 'sanctum');
+
+        $this->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput([
+            'price' => -0.01,
+        ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['price']);
+
+        $this->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput([
+            'total_quantity' => 0,
+        ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['total_quantity']);
+
+        $this->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput([
+            'total_quantity' => -1,
+        ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['total_quantity']);
+
+        foreach (['reserved_quantity', 'sold_quantity'] as $field) {
+            $this->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput([
+                $field => 1,
+            ]))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors([$field]);
+        }
+    }
+
+    public function test_total_quantity_cannot_be_reduced_below_reserved_plus_sold(): void
+    {
+        $admin = $this->createAdmin();
+        $event = $this->createEvent('PUBLISHED');
+        $ticketType = $this->createTicketType($event, [
+            'total_quantity' => 5,
+            'reserved_quantity' => 2,
+            'sold_quantity' => 2,
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", ['total_quantity' => 3])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['total_quantity']);
+
+        $this->assertSame(5, $ticketType->fresh()->total_quantity);
+
+        $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", ['total_quantity' => 4])
+            ->assertOk()
+            ->assertJsonPath('data.ticket_type.available_quantity', 0);
+    }
+
+    public function test_invalid_sale_window_is_rejected_on_create_and_update(): void
+    {
+        $admin = $this->createAdmin();
+        $event = $this->createEvent('DRAFT');
+        $ticketType = $this->createTicketType($event, [
+            'sale_start_at' => '2027-01-02 10:00:00',
+            'sale_end_at' => '2027-01-03 10:00:00',
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput([
+                'sale_start_at' => '2027-01-02 10:00:00',
+                'sale_end_at' => '2027-01-02 10:00:00',
+            ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['sale_end_at']);
+
+        $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", [
+            'sale_start_at' => '2027-01-04 10:00:00',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['sale_end_at']);
+    }
+
+    public function test_ticket_type_cannot_be_deleted_when_referenced_by_booking_item(): void
+    {
+        $event = $this->createEvent('PUBLISHED');
+        $ticketType = $this->createTicketType($event);
+        $booking = Booking::forceCreate([
+            'code' => "BOOKING-{$this->runIdentifier}",
+            'user_id' => $event->created_by,
+            'event_id' => $event->id,
+            'status' => 'PENDING_PAYMENT',
+            'total_amount' => 10,
+            'expires_at' => now()->addMinutes(15),
+        ]);
+        BookingItem::forceCreate([
+            'booking_id' => $booking->id,
+            'ticket_type_id' => $ticketType->id,
+            'quantity' => 1,
+            'unit_price' => 10,
+            'subtotal' => 10,
+        ]);
+
+        $this->deleteJson("/api/v1/admin/ticket-types/{$ticketType->id}")
+            ->assertMethodNotAllowed();
+
+        try {
+            $ticketType->delete();
+            $this->fail('A ticket type referenced by a booking item must not be deleted.');
+        } catch (QueryException) {
+            $this->assertDatabaseHas('ticket_types', ['id' => $ticketType->id]);
+        }
+    }
+
+    public function test_public_event_detail_includes_only_active_in_window_ticket_types_with_stock(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-01 12:00:00', 'UTC'));
+
+        $event = $this->createEvent('PUBLISHED');
+        $expectedNames = [
+            'Sale start boundary',
+            'Sale end boundary',
+            'No sale window',
+        ];
+
+        $this->createTicketType($event, [
+            'name' => 'Sale start boundary',
+            'sale_start_at' => now(),
+            'sale_end_at' => now()->addHour(),
+        ]);
+        $this->createTicketType($event, [
+            'name' => 'Sale end boundary',
+            'sale_start_at' => now()->subHour(),
+            'sale_end_at' => now(),
+        ]);
+        $this->createTicketType($event, ['name' => 'No sale window']);
+        $this->createTicketType($event, [
+            'name' => 'Not started',
+            'sale_start_at' => now()->addSecond(),
+            'sale_end_at' => now()->addHour(),
+        ]);
+        $this->createTicketType($event, [
+            'name' => 'Sale ended',
+            'sale_start_at' => now()->subHour(),
+            'sale_end_at' => now()->subSecond(),
+        ]);
+        $this->createTicketType($event, [
+            'name' => 'Inactive',
+            'status' => 'INACTIVE',
+        ]);
+        $this->createTicketType($event, [
+            'name' => 'Sold out',
+            'total_quantity' => 2,
+            'reserved_quantity' => 1,
+            'sold_quantity' => 1,
+        ]);
+
+        $response = $this->getJson("/api/v1/events/{$event->slug}")
+            ->assertOk();
+
+        $actualNames = array_column($response->json('data.event.ticket_types'), 'name');
+        $this->assertSame($expectedNames, $actualNames);
+    }
+
+    public function test_public_event_detail_hides_ticket_types_for_unpublished_events(): void
+    {
+        $event = $this->createEvent('DRAFT');
+        $this->createTicketType($event);
+
+        $this->getJson("/api/v1/events/{$event->slug}")->assertNotFound();
+    }
+
+    private function createAdmin(): User
+    {
+        return User::forceCreate([
+            'name' => 'Ticket Admin',
+            'email' => "admin-{$this->runIdentifier}-".bin2hex(random_bytes(4)).'@example.test',
+            'password' => 'admin-password',
+            'role' => 'admin',
+        ]);
+    }
+
+    private function createEvent(string $status): Event
+    {
+        $creator = $this->createAdmin();
+
+        return Event::forceCreate([
+            'name' => 'Test Event',
+            'slug' => "event-{$this->runIdentifier}-".bin2hex(random_bytes(4)),
+            'location' => 'Test venue',
+            'start_at' => now()->addDays(10),
+            'end_at' => now()->addDays(11),
+            'sale_start_at' => now()->addDays(1),
+            'sale_end_at' => now()->addDays(9),
+            'status' => $status,
+            'created_by' => $creator->id,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    private function createTicketType(Event $event, array $overrides = []): TicketType
+    {
+        return TicketType::forceCreate(array_merge([
+            'event_id' => $event->id,
+            'name' => 'General Admission',
+            'description' => 'Standard entry.',
+            'price' => 10,
+            'total_quantity' => 10,
+            'reserved_quantity' => 0,
+            'sold_quantity' => 0,
+            'status' => 'ACTIVE',
+        ], $overrides));
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function ticketTypeInput(array $overrides = []): array
+    {
+        return array_merge([
+            'name' => 'General Admission',
+            'description' => 'Standard entry.',
+            'price' => 10,
+            'total_quantity' => 10,
+        ], $overrides);
+    }
+
+    private function requiredTestSetting(string $name): string
+    {
+        $value = getenv($name);
+
+        if ($value === false || $value === '') {
+            throw new RuntimeException("Missing required isolated database setting: {$name}.");
+        }
+
+        return $value;
+    }
+}
