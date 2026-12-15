@@ -1,7 +1,13 @@
 <script setup>
-import HelloWorld from './components/HelloWorld.vue'
+import AppLayout from './layouts/AppLayout.vue'
+import { useRoute } from 'vue-router'
+
+const route = useRoute()
 </script>
 
 <template>
-  <HelloWorld />
+  <RouterView v-if="route.meta.adminLayout" />
+  <AppLayout v-else>
+    <RouterView />
+  </AppLayout>
 </template>

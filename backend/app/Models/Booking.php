@@ -9,7 +9,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Booking extends Model
 {
     protected $fillable = [
+        'code',
         'event_id',
+        'expires_at',
+        'confirmed_at',
+        'cancelled_at',
     ];
 
     protected function casts(): array

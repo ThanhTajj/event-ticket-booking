@@ -26,7 +26,8 @@ $environmentNames = @(
     'RELATIONSHIP_TEST_DB_PORT',
     'RELATIONSHIP_TEST_DB_DATABASE',
     'RELATIONSHIP_TEST_DB_USERNAME',
-    'RELATIONSHIP_TEST_DB_PASSWORD'
+    'RELATIONSHIP_TEST_DB_PASSWORD',
+    'RELATIONSHIP_TEST_DB_ROOT_PASSWORD'
 )
 $previousEnvironment = @{}
 
@@ -50,6 +51,7 @@ try {
         RELATIONSHIP_TEST_DB_DATABASE = $databaseName
         RELATIONSHIP_TEST_DB_USERNAME = $testUsername
         RELATIONSHIP_TEST_DB_PASSWORD = $testPassword
+        RELATIONSHIP_TEST_DB_ROOT_PASSWORD = $rootPassword
     }
 
     foreach ($name in $testEnvironment.Keys) {
@@ -104,6 +106,24 @@ try {
     php artisan test tests\Feature\TicketTypeManagementTest.php
     if ($LASTEXITCODE -ne 0) {
         throw 'Focused ticket type management feature tests failed.'
+    }
+
+    Write-Output 'Running focused booking engine feature tests.'
+    php artisan test tests\Feature\BookingEngineTest.php
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Focused booking engine feature tests failed.'
+    }
+
+    Write-Output 'Running focused booking cancellation feature tests.'
+    php artisan test tests\Feature\BookingCancellationTest.php
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Focused booking cancellation feature tests failed.'
+    }
+
+    Write-Output 'Running real MySQL booking concurrency processes.'
+    php tests\Concurrency\booking_concurrency_runner.php
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Real MySQL booking concurrency tests failed.'
     }
 
     Write-Output 'Running the complete PHPUnit suite.'

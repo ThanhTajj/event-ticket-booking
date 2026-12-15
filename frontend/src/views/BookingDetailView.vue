@@ -1,0 +1,115 @@
+<script setup>
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+import { bookingError, fetchBooking, formatBookingDate } from '../services/bookingService'
+import { formatStatus, formatStatusReason } from '../services/display'
+import { useBookingStore } from '../stores/booking'
+import LoadingState from '../components/common/LoadingState.vue'
+import ErrorState from '../components/common/ErrorState.vue'
+import EmptyState from '../components/common/EmptyState.vue'
+
+const route = useRoute()
+const auth = useAuthStore()
+const bookingStore = useBookingStore()
+const booking = ref(null)
+const loading = ref(false)
+const errorMessage = ref('')
+const cancelError = ref('')
+const notFound = ref(false)
+let controller
+let generation = 0
+
+async function load() {
+  controller?.abort()
+  const current = new AbortController()
+  controller = current
+  loading.value = true
+  errorMessage.value = ''
+  notFound.value = false
+  try {
+    const result = await fetchBooking(route.params.id, current.signal)
+    if (controller === current) booking.value = result
+  } catch (error) {
+    if (controller !== current || error.code === 'ERR_CANCELED') return
+    booking.value = null
+    if (error.apiStatus === 404) notFound.value = true
+    else errorMessage.value = bookingError(error)
+  } finally {
+    if (controller === current) loading.value = false
+  }
+}
+
+async function cancel() {
+  if (!booking.value || booking.value.status !== 'PENDING_PAYMENT' ||
+      bookingStore.isCancelling(booking.value.code)) return
+  if (!window.confirm('Bạn muốn hủy đơn đặt vé này?')) return
+  const currentGeneration = generation
+  const code = booking.value.code
+  cancelError.value = ''
+  try {
+    const result = await bookingStore.cancel(code)
+    if (generation === currentGeneration && result) booking.value = result
+  } catch (error) {
+    if (generation !== currentGeneration) return
+    cancelError.value = bookingError(error)
+    if (error.apiCode === 'BOOKING_NOT_CANCELLABLE' || !error.apiStatus || error.apiStatus >= 500) await load()
+  }
+}
+
+watch(() => [route.params.id, auth.user?.id], ([id, userId]) => {
+  generation++
+  booking.value = null
+  cancelError.value = ''
+  if (typeof id === 'string' && userId != null) load()
+}, { immediate: true })
+onBeforeUnmount(() => {
+  generation++
+  controller?.abort()
+  controller = null
+})
+</script>
+
+<template>
+  <section class="detail" aria-label="Chi tiết đơn đặt vé">
+    <RouterLink :to="{ name: 'my-bookings' }">← Vé đã đặt</RouterLink>
+    <LoadingState v-if="loading" message="Đang tải đơn đặt vé…" />
+    <EmptyState v-else-if="notFound" title="Không tìm thấy đơn đặt vé" description="Đơn đặt vé không tồn tại hoặc không còn khả dụng." />
+    <ErrorState v-else-if="errorMessage" title="Không thể tải đơn đặt vé" :message="errorMessage" @retry="load" />
+    <article v-else-if="booking" class="card">
+      <h1>Mã đặt vé: {{ booking.code }}</h1>
+      <h2>{{ booking.event.name }}</h2>
+      <p>{{ booking.event.location }} · {{ formatBookingDate(booking.event.start_at) }}</p>
+      <p>Trạng thái: {{ formatStatus(booking.status) }}</p>
+      <p>Tổng tiền: {{ booking.total_amount }}</p>
+      <p>Ngày tạo: {{ formatBookingDate(booking.created_at) }}</p>
+      <p>Hết hạn: {{ formatBookingDate(booking.expires_at) }}</p>
+      <h2>Danh sách vé</h2>
+      <ul><li v-for="item in booking.booking_items" :key="item.id">{{ item.ticket_type_name }} × {{ item.quantity }} — Đơn giá: {{ item.unit_price_snapshot }}, thành tiền: {{ item.subtotal }}</li></ul>
+      <template v-if="booking.payments?.length">
+        <h2>Thanh toán</h2>
+        <ul><li v-for="payment in booking.payments" :key="payment.id">{{ payment.provider }} — {{ formatStatus(payment.status) }} — {{ payment.amount }} ({{ formatBookingDate(payment.paid_at || payment.created_at) }})</li></ul>
+      </template>
+      <template v-if="booking.status_history?.length">
+        <h2>Lịch sử trạng thái</h2>
+        <ul><li v-for="(entry, index) in booking.status_history" :key="index">{{ entry.from_status ? formatStatus(entry.from_status) : 'Đã tạo' }} → {{ formatStatus(entry.to_status) }} — {{ formatBookingDate(entry.created_at) }} <span v-if="entry.reason">({{ formatStatusReason(entry.reason) }})</span></li></ul>
+      </template>
+      <template v-if="booking.tickets?.length">
+        <h2>Vé</h2>
+        <ul><li v-for="ticket in booking.tickets" :key="ticket.id">Vé {{ ticket.id }} — {{ formatStatus(ticket.status) }} — {{ formatBookingDate(ticket.issued_at) }}<span v-if="booking.status === 'CONFIRMED'"> — {{ ticket.ticket_code }}</span></li></ul>
+      </template>
+      <p v-if="cancelError" class="error" role="alert">{{ cancelError }}</p>
+      <button v-if="booking.status === 'PENDING_PAYMENT'" type="button" :disabled="bookingStore.isCancelling(booking.code)" @click="cancel">{{ bookingStore.isCancelling(booking.code) ? 'Đang hủy…' : 'Hủy đặt vé' }}</button>
+    </article>
+  </section>
+</template>
+
+<style scoped>
+.detail { display: grid; gap: var(--space-4); }
+.detail > a { color: var(--color-primary); }
+.card { display: grid; gap: var(--space-3); padding: var(--space-6); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); overflow-wrap: anywhere; }
+.card h2 { margin-top: var(--space-3); }
+.card button { justify-self: start; }
+.error { color: var(--color-danger); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+</style>

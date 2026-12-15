@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureApiRequestsExpectJson;
 use App\Http\Middleware\EnsureUserIsAdmin;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -16,6 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->api(prepend: [EnsureApiRequestsExpectJson::class]);
         $middleware->alias([
             'admin' => EnsureUserIsAdmin::class,
         ]);

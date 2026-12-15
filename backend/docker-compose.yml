@@ -13,9 +13,9 @@
       DB_CONNECTION: mysql
       DB_HOST: mysql
       DB_PORT: 3306
-      DB_DATABASE: event_ticket_booking
-      DB_USERNAME: event_ticket_booking
-      DB_PASSWORD: event_ticket_booking_dev
+      DB_DATABASE: ${DB_DATABASE}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
     command: sh -c "composer install --no-interaction --prefer-dist && php-fpm"
     depends_on:
       mysql:
@@ -47,10 +47,10 @@
   mysql:
     image: mysql:8.0.37
     environment:
-      MYSQL_ROOT_PASSWORD: root_dev_only_change_me
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: event_ticket_booking
       MYSQL_USER: event_ticket_booking
-      MYSQL_PASSWORD: event_ticket_booking_dev
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
     ports:
       - "3307:3306"
     volumes:

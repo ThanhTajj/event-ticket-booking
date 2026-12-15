@@ -305,10 +305,14 @@ class TicketTypeManagementTest extends TestCase
         $this->travelTo(Carbon::parse('2027-01-01 12:00:00', 'UTC'));
 
         $event = $this->createEvent('PUBLISHED');
+        $event->update([
+            'sale_start_at' => now()->subHour(),
+            'sale_end_at' => now()->addHour(),
+        ]);
         $expectedNames = [
             'Sale start boundary',
             'Sale end boundary',
-            'No sale window',
+            'Inherited sale window',
         ];
 
         $this->createTicketType($event, [
@@ -321,7 +325,12 @@ class TicketTypeManagementTest extends TestCase
             'sale_start_at' => now()->subHour(),
             'sale_end_at' => now(),
         ]);
-        $this->createTicketType($event, ['name' => 'No sale window']);
+        $this->createTicketType($event, [
+            'name' => 'Inherited sale window',
+            'total_quantity' => 4,
+            'reserved_quantity' => 1,
+            'sold_quantity' => 2,
+        ]);
         $this->createTicketType($event, [
             'name' => 'Not started',
             'sale_start_at' => now()->addSecond(),
@@ -348,6 +357,95 @@ class TicketTypeManagementTest extends TestCase
 
         $actualNames = array_column($response->json('data.event.ticket_types'), 'name');
         $this->assertSame($expectedNames, $actualNames);
+        $response->assertJsonPath('data.event.ticket_types.2.available_quantity', 1)
+            ->assertJsonPath('data.event.ticket_types.2.sale_start_at', null)
+            ->assertJsonPath('data.event.ticket_types.2.sale_end_at', null);
+    }
+
+    public function test_public_event_detail_inherits_each_missing_sale_bound_and_honors_explicit_overrides(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-01 12:00:00', 'UTC'));
+
+        $futureEvent = $this->createEvent('PUBLISHED');
+        $this->createTicketType($futureEvent, ['name' => 'Both inherited before start']);
+        $this->createTicketType($futureEvent, [
+            'name' => 'Inherited start before start',
+            'sale_end_at' => now()->addHours(2),
+        ]);
+        $this->createTicketType($futureEvent, [
+            'name' => 'Explicit start overrides event',
+            'sale_start_at' => now()->subHour(),
+        ]);
+        $this->createTicketType($futureEvent, [
+            'name' => 'Both explicit override event',
+            'sale_start_at' => now()->subHour(),
+            'sale_end_at' => now()->addHour(),
+        ]);
+
+        $futureResponse = $this->getJson("/api/v1/events/{$futureEvent->slug}")->assertOk();
+        $this->assertSame(
+            ['Explicit start overrides event', 'Both explicit override event'],
+            array_column($futureResponse->json('data.event.ticket_types'), 'name')
+        );
+
+        $pastEvent = $this->createEvent('PUBLISHED');
+        $pastEvent->update([
+            'sale_start_at' => now()->subHours(2),
+            'sale_end_at' => now()->subHour(),
+        ]);
+        $this->createTicketType($pastEvent, ['name' => 'Both inherited after end']);
+        $this->createTicketType($pastEvent, [
+            'name' => 'Inherited end after end',
+            'sale_start_at' => now()->subHours(2),
+        ]);
+        $this->createTicketType($pastEvent, [
+            'name' => 'Explicit end overrides event',
+            'sale_end_at' => now()->addHour(),
+        ]);
+        $this->createTicketType($pastEvent, [
+            'name' => 'Both explicit override event',
+            'sale_start_at' => now()->subHour(),
+            'sale_end_at' => now()->addHour(),
+        ]);
+
+        $pastResponse = $this->getJson("/api/v1/events/{$pastEvent->slug}")->assertOk();
+        $this->assertSame(
+            ['Explicit end overrides event', 'Both explicit override event'],
+            array_column($pastResponse->json('data.event.ticket_types'), 'name')
+        );
+    }
+
+    public function test_public_event_detail_includes_inherited_sale_boundaries(): void
+    {
+        $start = Carbon::parse('2027-01-01 12:00:00', 'UTC');
+        $this->travelTo($start);
+
+        $event = $this->createEvent('PUBLISHED');
+        $event->update([
+            'sale_start_at' => $start,
+            'sale_end_at' => $start->copy()->addHour(),
+        ]);
+        $this->createTicketType($event);
+        $this->createTicketType($event, ['sale_end_at' => $start->copy()->addHours(2)]);
+        $this->createTicketType($event, ['sale_start_at' => $start->copy()->subHour()]);
+        $this->createTicketType($event, [
+            'sale_start_at' => $start,
+            'sale_end_at' => $start->copy()->addHour(),
+        ]);
+
+        foreach ([
+            [$start->copy()->subSecond(), 1],
+            [$start->copy()->subMicrosecond(), 1],
+            [$start, 4],
+            [$start->copy()->addHour(), 4],
+            [$start->copy()->addHour()->addMicrosecond(), 1],
+            [$start->copy()->addHour()->addSecond(), 1],
+        ] as [$time, $expectedCount]) {
+            $this->travelTo($time);
+            $this->getJson("/api/v1/events/{$event->slug}")
+                ->assertOk()
+                ->assertJsonCount($expectedCount, 'data.event.ticket_types');
+        }
     }
 
     public function test_public_event_detail_hides_ticket_types_for_unpublished_events(): void

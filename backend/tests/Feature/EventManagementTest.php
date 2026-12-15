@@ -112,6 +112,124 @@ class EventManagementTest extends TestCase
         $this->getJson('/api/v1/events/missing-event')->assertNotFound();
     }
 
+    public function test_admin_can_list_all_statuses_and_view_each_event_by_id(): void
+    {
+        $admin = $this->createAdmin();
+        $events = [
+            $this->createEvent('DRAFT'),
+            $this->createEvent('PUBLISHED'),
+            $this->createEvent('CANCELLED'),
+        ];
+
+        $response = $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/events')
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        foreach ($events as $event) {
+            $response->assertJsonFragment(['id' => $event->id, 'status' => $event->status->value]);
+            $detail = $this->getJson("/api/v1/admin/events/{$event->id}")
+                ->assertOk()
+                ->assertJsonPath('success', true)
+                ->assertJsonPath('data.event.id', $event->id)
+                ->assertJsonPath('data.event.status', $event->status->value)
+                ->assertJsonMissingPath('data.event.created_by');
+
+            $listEvent = collect($response->json('data.events'))->firstWhere('id', $event->id);
+            $this->assertSame($listEvent, $detail->json('data.event'));
+            $this->assertEqualsCanonicalizing([
+                'id', 'name', 'slug', 'description', 'location', 'image_path',
+                'start_at', 'end_at', 'sale_start_at', 'sale_end_at', 'status',
+            ], array_keys($detail->json('data.event')));
+        }
+
+        $this->getJson('/api/v1/admin/events/999999999')->assertNotFound();
+        $this->getJson("/api/v1/admin/events/{$events[0]->id}invalid")->assertNotFound();
+    }
+
+    public function test_admin_event_list_filters_by_keyword_and_status(): void
+    {
+        $admin = $this->createAdmin();
+        $marker = $this->runIdentifier;
+        $draft = $this->createEvent('DRAFT', ['name' => "Conference {$marker}"]);
+        $published = $this->createEvent('PUBLISHED', ['location' => "Conference {$marker}"]);
+        $this->createEvent('CANCELLED', ['name' => "Conference {$marker}"]);
+        $unrelated = $this->createEvent('DRAFT', ['name' => 'Unrelated event']);
+        $zero = $this->createEvent('DRAFT', ['name' => 'Event 0']);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/events?'.http_build_query(['keyword' => "Conference {$marker}"]))
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 3);
+
+        $this->getJson('/api/v1/admin/events?'.http_build_query([
+            'keyword' => "Conference {$marker}",
+            'status' => 'DRAFT',
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 1)
+            ->assertJsonPath('data.events.0.id', $draft->id);
+
+        $this->getJson('/api/v1/admin/events?'.http_build_query([
+            'keyword' => "Conference {$marker}",
+            'status' => 'PUBLISHED',
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 1)
+            ->assertJsonPath('data.events.0.id', $published->id);
+
+        $this->getJson('/api/v1/admin/events?keyword=0&status=DRAFT')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $zero->id])
+            ->assertJsonMissing(['id' => $unrelated->id]);
+    }
+
+    public function test_admin_event_list_paginates_in_deterministic_order(): void
+    {
+        $admin = $this->createAdmin();
+        $marker = $this->runIdentifier;
+        $first = $this->createEvent('DRAFT', ['name' => "Page {$marker}", 'start_at' => '2027-01-01 10:00:00', 'end_at' => '2027-01-03 10:00:00']);
+        $second = $this->createEvent('PUBLISHED', ['name' => "Page {$marker}", 'start_at' => '2027-01-01 10:00:00', 'end_at' => '2027-01-03 10:00:00']);
+        $third = $this->createEvent('CANCELLED', ['name' => "Page {$marker}", 'start_at' => '2027-01-02 10:00:00', 'end_at' => '2027-01-03 10:00:00']);
+        $query = http_build_query(['keyword' => "Page {$marker}", 'per_page' => 2]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/v1/admin/events?{$query}&page=1")
+            ->assertOk()
+            ->assertJsonPath('data.pagination.current_page', 1)
+            ->assertJsonPath('data.pagination.last_page', 2)
+            ->assertJsonPath('data.pagination.per_page', 2)
+            ->assertJsonPath('data.pagination.total', 3)
+            ->assertJsonPath('data.events.0.id', $first->id)
+            ->assertJsonPath('data.events.1.id', $second->id);
+
+        $this->getJson("/api/v1/admin/events?{$query}&page=2")
+            ->assertOk()
+            ->assertJsonPath('data.pagination.current_page', 2)
+            ->assertJsonCount(1, 'data.events')
+            ->assertJsonPath('data.events.0.id', $third->id);
+    }
+
+    public function test_admin_event_list_validates_query_parameters(): void
+    {
+        $this->actingAs($this->createAdmin(), 'sanctum');
+
+        foreach ([
+            ['status' => 'INVALID'],
+            ['status' => ''],
+            ['keyword' => str_repeat('a', 256)],
+            ['keyword' => ['invalid']],
+            ['page' => 0],
+            ['page' => 'invalid'],
+            ['per_page' => 0],
+            ['per_page' => 101],
+        ] as $query) {
+            $this->getJson('/api/v1/admin/events?'.http_build_query($query))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(array_keys($query));
+        }
+    }
+
     public function test_admin_can_create_an_event_owned_by_the_authenticated_admin(): void
     {
         $admin = $this->createAdmin();
@@ -283,7 +401,13 @@ class EventManagementTest extends TestCase
         $event = $this->createEvent('DRAFT');
 
         $this->actingAs($user, 'sanctum')
-            ->postJson('/api/v1/admin/events', $this->eventInput())
+            ->getJson('/api/v1/admin/events')
+            ->assertForbidden();
+        $this->getJson("/api/v1/admin/events/{$event->id}")
+            ->assertForbidden();
+        $this->getJson('/api/v1/admin/events/999999999')
+            ->assertForbidden();
+        $this->postJson('/api/v1/admin/events', $this->eventInput())
             ->assertForbidden();
         $this->patchJson("/api/v1/admin/events/{$event->id}", ['name' => 'Denied'])
             ->assertForbidden();
@@ -297,6 +421,9 @@ class EventManagementTest extends TestCase
     {
         $event = $this->createEvent('DRAFT');
 
+        $this->getJson('/api/v1/admin/events')->assertUnauthorized();
+        $this->getJson("/api/v1/admin/events/{$event->id}")->assertUnauthorized();
+        $this->getJson('/api/v1/admin/events/999999999')->assertUnauthorized();
         $this->postJson('/api/v1/admin/events', $this->eventInput())
             ->assertUnauthorized();
         $this->patchJson("/api/v1/admin/events/{$event->id}", ['name' => 'Denied'])

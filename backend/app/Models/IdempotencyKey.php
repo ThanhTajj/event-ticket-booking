@@ -8,7 +8,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class IdempotencyKey extends Model
 {
     protected $fillable = [
+        'user_id',
         'key',
+        'request_hash',
+        'resource_type',
+        'resource_id',
+        'status',
     ];
 
     protected function casts(): array

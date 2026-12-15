@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
 use Tests\TestCase;
 
@@ -149,6 +150,24 @@ class AuthenticationTest extends TestCase
         $this->getJson('/api/v1/me')
             ->assertUnauthorized()
             ->assertJsonPath('success', false);
+    }
+
+    public function test_unauthenticated_api_request_without_accept_header_returns_json_401(): void
+    {
+        $this->call('GET', '/api/v1/me', [], [], [], ['HTTP_ACCEPT' => ''])
+            ->assertUnauthorized()
+            ->assertJsonPath('success', false);
+    }
+
+    public function test_web_request_accept_header_is_not_overridden(): void
+    {
+        Route::middleware('web')->get('/test/accept-header', fn (Request $request) => response()->json([
+            'accept' => $request->header('Accept'),
+        ]));
+
+        $this->call('GET', '/test/accept-header', [], [], [], ['HTTP_ACCEPT' => 'text/html'])
+            ->assertOk()
+            ->assertJsonPath('accept', 'text/html');
     }
 
     public function test_admin_can_access_admin_middleware_routes(): void

@@ -9,8 +9,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class BookingItem extends Model
 {
     protected $fillable = [
+        'booking_id',
         'ticket_type_id',
         'quantity',
+        'unit_price',
+        'subtotal',
     ];
 
     protected function casts(): array

@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { createServer } from 'vite'
+import { eventFormValues, eventPayload, eventValidationErrors, validateEvent } from '../src/services/adminEventValidation.js'
+
+const form = {
+  name: ' Sự kiện ', slug: 'su-kien', description: '', location: 'Hà Nội', image_path: '',
+  start_at: '2027-01-02T10:00', end_at: '2027-01-02T12:00',
+  sale_start_at: '2027-01-01T10:00', sale_end_at: '2027-01-01T12:00',
+}
+
+test('validates required fields, ordering and relative image paths', () => {
+  assert.deepEqual(validateEvent(form), {})
+  const errors = validateEvent({
+    ...form, name: ' ', end_at: form.start_at, sale_end_at: form.sale_start_at,
+    image_path: ' /absolute/path ',
+  })
+  assert.ok(errors.name)
+  assert.ok(errors.end_at)
+  assert.ok(errors.sale_end_at)
+  assert.ok(errors.image_path)
+  assert.ok(validateEvent({ ...form, start_at: 'invalid' }).start_at)
+})
+
+test('creation payload includes only allowed fields and converts local time to UTC', () => {
+  const payload = eventPayload({ ...form, status: 'PUBLISHED', created_by: 3 })
+  assert.equal(payload.name, 'Sự kiện')
+  assert.equal(payload.start_at, new Date(form.start_at).toISOString())
+  assert.equal(payload.description, null)
+  assert.equal('status' in payload, false)
+  assert.equal('created_by' in payload, false)
+})
+
+test('backend validation errors are localized', () => {
+  assert.deepEqual(eventValidationErrors({
+    slug: ['The slug has already been taken.'],
+    location: ['The location field is required.'],
+  }), {
+    slug: 'Slug này đã được sử dụng.',
+    location: 'Thông tin này không hợp lệ. Vui lòng kiểm tra lại.',
+  })
+})
+
+let vite
+let api
+let createEvent
+let updateEvent
+let publishEvent
+let cancelEvent
+let eventActionError
+
+const draft = {
+  id: 8, name: 'Sự kiện', slug: 'su-kien', description: null, location: 'Hà Nội', image_path: null,
+  start_at: '2027-01-02T03:00:30.123Z', end_at: '2027-01-02T05:00:30.123Z',
+  sale_start_at: '2027-01-01T03:00:00.000Z', sale_end_at: '2027-01-01T05:00:00.000Z', status: 'DRAFT',
+}
+
+before(async () => {
+  vite = await createServer({ server: { host: '127.0.0.1', port: 0 }, appType: 'custom', logLevel: 'silent' })
+  api = (await vite.ssrLoadModule('/src/services/api.js')).default
+  const service = await vite.ssrLoadModule('/src/services/adminEventService.js')
+  ;({ createEvent, updateEvent, publishEvent, cancelEvent, eventActionError } = service)
+})
+
+after(async () => {
+  if (vite) await vite.close()
+})
+
+test('create calls protected admin endpoint and returns the draft', async () => {
+  let request
+  api.defaults.adapter = async (config) => {
+    request = config
+    return { data: { data: { event: draft } }, status: 201, config, headers: {} }
+  }
+  assert.deepEqual(await createEvent(eventPayload(form)), draft)
+  assert.equal(request.url, '/admin/events')
+  assert.equal(request.method, 'post')
+  assert.equal(request.requiresAuth, true)
+  assert.equal(JSON.parse(request.data).created_by, undefined)
+})
+
+test('edit date values round-trip without losing seconds or timezone', () => {
+  const values = eventFormValues(draft)
+  const payload = eventPayload(values)
+  assert.equal(payload.start_at, draft.start_at)
+  assert.equal(payload.end_at, draft.end_at)
+})
+
+test('unchanged edit dates retain their original instant during an ambiguous local hour', () => {
+  const previous = process.env.TZ
+  process.env.TZ = 'America/New_York'
+  try {
+    const event = { ...draft, start_at: '2027-11-07T06:30:00.000000Z' }
+    const values = eventFormValues(event)
+    assert.notEqual(new Date(values.start_at).toISOString(), '2027-11-07T06:30:00.000Z')
+    assert.equal(eventPayload(values, event).start_at, event.start_at)
+  } finally {
+    if (previous === undefined) delete process.env.TZ
+    else process.env.TZ = previous
+  }
+})
+
+test('update, publish and cancel call the protected endpoints and return updated data', async () => {
+  const requests = []
+  api.defaults.adapter = async (config) => {
+    requests.push(config)
+    const status = config.url.endsWith('/publish') ? 'PUBLISHED'
+      : config.url.endsWith('/cancel') ? 'CANCELLED' : 'DRAFT'
+    return { data: { data: { event: { ...draft, status } } }, status: 200, config, headers: {} }
+  }
+  assert.equal((await updateEvent(8, { name: 'Tên mới' })).id, 8)
+  assert.equal((await publishEvent(8)).status, 'PUBLISHED')
+  assert.equal((await cancelEvent(8)).status, 'CANCELLED')
+  assert.deepEqual(requests.map(({ method, url, requiresAuth }) => [method, url, requiresAuth]), [
+    ['patch', '/admin/events/8', true],
+    ['post', '/admin/events/8/publish', true],
+    ['post', '/admin/events/8/cancel', true],
+  ])
+})
+
+test('mutation rejects wrong event or status and localizes booking conflicts', async () => {
+  api.defaults.adapter = async (config) => ({
+    data: { data: { event: { ...draft, id: 9 } } }, status: 200, config, headers: {},
+  })
+  await assert.rejects(updateEvent(8, {}), /không hợp lệ/)
+  await assert.rejects(publishEvent(8), /không hợp lệ/)
+  assert.match(eventActionError({ apiCode: 'EVENT_HAS_BOOKINGS' }), /đã có đơn đặt vé/)
+  assert.match(eventActionError({ apiCode: 'EVENT_STATUS_CONFLICT' }), /đã thay đổi/)
+})
+
+test('create rejects an invalid response instead of reporting success', async () => {
+  api.defaults.adapter = async (config) => ({
+    data: { data: { event: { id: 8, status: 'PUBLISHED' } } }, status: 201, config, headers: {},
+  })
+  await assert.rejects(createEvent(eventPayload(form)), /không hợp lệ/)
+})

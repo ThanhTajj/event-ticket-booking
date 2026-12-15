@@ -10,7 +10,10 @@ class BookingStatusHistory extends Model
     public const UPDATED_AT = null;
 
     protected $fillable = [
+        'booking_id',
+        'from_status',
         'reason',
+        'created_at',
     ];
 
     protected function casts(): array

@@ -60,14 +60,21 @@ class EventController extends Controller
     {
         abort_unless($event->status === EventStatus::PUBLISHED, 404);
 
-        $now = now();
+        $now = now()->utc();
+        $queryTime = $now->format('Y-m-d H:i:s.u');
         $ticketTypes = $event->ticketTypes()
             ->where('status', TicketTypeStatus::ACTIVE->value)
-            ->where(function ($query) use ($now) {
-                $query->whereNull('sale_start_at')->orWhere('sale_start_at', '<=', $now);
+            ->where(function ($query) use ($event, $now, $queryTime) {
+                $query->where('sale_start_at', '<=', $queryTime)
+                    ->when($event->sale_start_at === null || $event->sale_start_at->lte($now), function ($query) {
+                        $query->orWhereNull('sale_start_at');
+                    });
             })
-            ->where(function ($query) use ($now) {
-                $query->whereNull('sale_end_at')->orWhere('sale_end_at', '>=', $now);
+            ->where(function ($query) use ($event, $now, $queryTime) {
+                $query->where('sale_end_at', '>=', $queryTime)
+                    ->when($event->sale_end_at === null || $event->sale_end_at->gte($now), function ($query) {
+                        $query->orWhereNull('sale_end_at');
+                    });
             })
             ->whereRaw('total_quantity > reserved_quantity + sold_quantity')
             ->orderBy('id')
@@ -81,6 +88,67 @@ class EventController extends Controller
                     ...$this->eventData($event),
                     'ticket_types' => PublicTicketTypeResource::collection($ticketTypes)->resolve(),
                 ],
+            ],
+        ]);
+    }
+
+    public function adminIndex(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'keyword' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'status' => ['sometimes', 'required', 'string', Rule::enum(EventStatus::class)],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $events = Event::query()
+            ->when(($validated['keyword'] ?? null) !== null, function ($query) use ($validated) {
+                $keyword = $validated['keyword'];
+                $query->where(function ($query) use ($keyword) {
+                    $query->where('name', 'like', "%{$keyword}%")
+                        ->orWhere('location', 'like', "%{$keyword}%");
+                });
+            })
+            ->when(isset($validated['status']), function ($query) use ($validated) {
+                $query->where('status', $validated['status']);
+            })
+            ->orderBy('start_at')
+            ->orderBy('id')
+            ->paginate(
+                (int) ($validated['per_page'] ?? 15),
+                ['*'],
+                'page',
+                (int) ($validated['page'] ?? 1)
+            );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Events retrieved successfully.',
+            'data' => [
+                'events' => $events->getCollection()
+                    ->map(fn (Event $event): array => $this->eventData($event))
+                    ->values(),
+                'pagination' => [
+                    'current_page' => $events->currentPage(),
+                    'last_page' => $events->lastPage(),
+                    'per_page' => $events->perPage(),
+                    'total' => $events->total(),
+                ],
+            ],
+        ]);
+    }
+
+    public function adminShow(string $event): JsonResponse
+    {
+        abort_unless(ctype_digit($event), 404);
+
+        $eventModel = Event::query()->findOrFail($event);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Event retrieved successfully.',
+            'data' => [
+                'event' => $this->eventData($eventModel),
             ],
         ]);
     }

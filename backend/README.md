@@ -9,6 +9,21 @@
 
 ## About Laravel
 
+### Create an admin account
+
+From the backend directory, run `php artisan app:create-admin` and enter the
+requested name, email, password, and password confirmation. Password input is
+hidden and the command requires an interactive terminal. Existing accounts
+cannot be promoted with this command.
+
+### Admin event queries
+
+Authenticated admins can use `GET /api/v1/admin/events` to list events of all
+statuses, or `GET /api/v1/admin/events/{id}` to retrieve one event. The list
+accepts `keyword` (name or location), `status` (`DRAFT`, `PUBLISHED`, or
+`CANCELLED`), `page` (minimum 1), and `per_page` (1-100, default 15). Results
+are ordered by start time and then ID.
+
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
 
 - [Simple, fast routing engine](https://laravel.com/docs/routing).
