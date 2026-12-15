@@ -36,11 +36,9 @@ Run the frontend tests with `node --test` from the frontend folder.
 
 ## Admin events
 
-The admin UI can create drafts and edit, publish, or cancel events created in
-the current admin session. It uses the event returned by each mutation as the
-latest available data. The backend does not expose an admin event list or
-detail endpoint, so this session-only list is incomplete and is lost on reload
-or when leaving the admin area. Existing events cannot be reopened; public
-endpoints only expose published events and are not used as a substitute.
-If a mutation's result is uncertain, further changes to that event are blocked
-because the UI cannot reload its authoritative state.
+The admin UI loads all event statuses from the protected list endpoint, with
+search, status filtering and pagination. Details are reloaded before viewing or
+editing an event, and the list is refreshed after successful mutations. If a
+mutation's result is uncertain, further changes are blocked until the event is
+reloaded from the server. An uncertain creation must be checked in the list
+before trying again.

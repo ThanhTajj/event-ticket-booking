@@ -2,6 +2,10 @@ import api from './api'
 
 function returnedEvent(response, expectedId, expectedStatus) {
   const event = response.data?.data?.event
+  return validateEvent(event, expectedId, expectedStatus)
+}
+
+function validateEvent(event, expectedId, expectedStatus) {
   if (!event || !Number.isInteger(event.id) ||
       (expectedId != null && event.id !== expectedId) ||
       (expectedStatus && event.status !== expectedStatus) ||
@@ -13,6 +17,26 @@ function returnedEvent(response, expectedId, expectedStatus) {
     throw new Error('Phản hồi sự kiện không hợp lệ.')
   }
   return event
+}
+
+export async function listEvents({ keyword, status, page, perPage }) {
+  const params = { page, per_page: perPage }
+  if (keyword) params.keyword = keyword
+  if (status) params.status = status
+  const response = await api.get('/admin/events', { params, requiresAuth: true })
+  const data = response.data?.data
+  const pagination = data?.pagination
+  if (!Array.isArray(data?.events) || !pagination ||
+      !['current_page', 'last_page', 'per_page', 'total'].every(
+        (field) => Number.isInteger(pagination[field]) && pagination[field] >= (field === 'total' ? 0 : 1),
+      )) {
+    throw new Error('Phản hồi danh sách sự kiện không hợp lệ.')
+  }
+  return { events: data.events.map((event) => validateEvent(event)), pagination }
+}
+
+export async function getEvent(id) {
+  return returnedEvent(await api.get(`/admin/events/${id}`, { requiresAuth: true }), id)
 }
 
 export async function createEvent(payload) {

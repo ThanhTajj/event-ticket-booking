@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
-import { bookingError, fetchBooking, formatBookingDate } from '../services/bookingService'
+import { bookingError, canCancelBookingStatus, fetchBooking, formatBookingDate } from '../services/bookingService'
 import { formatStatus, formatStatusReason } from '../services/display'
 import { useBookingStore } from '../stores/booking'
 import LoadingState from '../components/common/LoadingState.vue'
@@ -41,7 +41,7 @@ async function load() {
 }
 
 async function cancel() {
-  if (!booking.value || booking.value.status !== 'PENDING_PAYMENT' ||
+  if (!booking.value || !canCancelBookingStatus(booking.value.status) ||
       bookingStore.isCancelling(booking.value.code)) return
   if (!window.confirm('Bạn muốn hủy đơn đặt vé này?')) return
   const currentGeneration = generation
@@ -81,6 +81,9 @@ onBeforeUnmount(() => {
       <h2>{{ booking.event.name }}</h2>
       <p>{{ booking.event.location }} · {{ formatBookingDate(booking.event.start_at) }}</p>
       <p>Trạng thái: {{ formatStatus(booking.status) }}</p>
+      <p v-if="booking.status === 'EXPIRED'" class="expired-notice" role="status">
+        Đơn đặt vé đã hết hạn thanh toán. Vé đã giữ đã được hoàn lại vào kho.
+      </p>
       <p>Tổng tiền: {{ booking.total_amount }}</p>
       <p>Ngày tạo: {{ formatBookingDate(booking.created_at) }}</p>
       <p>Hết hạn: {{ formatBookingDate(booking.expires_at) }}</p>
@@ -99,7 +102,7 @@ onBeforeUnmount(() => {
         <ul><li v-for="ticket in booking.tickets" :key="ticket.id">Vé {{ ticket.id }} — {{ formatStatus(ticket.status) }} — {{ formatBookingDate(ticket.issued_at) }}<span v-if="booking.status === 'CONFIRMED'"> — {{ ticket.ticket_code }}</span></li></ul>
       </template>
       <p v-if="cancelError" class="error" role="alert">{{ cancelError }}</p>
-      <button v-if="booking.status === 'PENDING_PAYMENT'" type="button" :disabled="bookingStore.isCancelling(booking.code)" @click="cancel">{{ bookingStore.isCancelling(booking.code) ? 'Đang hủy…' : 'Hủy đặt vé' }}</button>
+      <button v-if="canCancelBookingStatus(booking.status)" type="button" :disabled="bookingStore.isCancelling(booking.code)" @click="cancel">{{ bookingStore.isCancelling(booking.code) ? 'Đang hủy…' : 'Hủy đặt vé' }}</button>
     </article>
   </section>
 </template>
@@ -111,5 +114,6 @@ onBeforeUnmount(() => {
 .card h2 { margin-top: var(--space-3); }
 .card button { justify-self: start; }
 .error { color: var(--color-danger); }
+.expired-notice { color: var(--color-text-muted); font-weight: 700; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>

@@ -48,6 +48,8 @@ let updateEvent
 let publishEvent
 let cancelEvent
 let eventActionError
+let listEvents
+let getEvent
 
 const draft = {
   id: 8, name: 'Sự kiện', slug: 'su-kien', description: null, location: 'Hà Nội', image_path: null,
@@ -59,11 +61,43 @@ before(async () => {
   vite = await createServer({ server: { host: '127.0.0.1', port: 0 }, appType: 'custom', logLevel: 'silent' })
   api = (await vite.ssrLoadModule('/src/services/api.js')).default
   const service = await vite.ssrLoadModule('/src/services/adminEventService.js')
-  ;({ createEvent, updateEvent, publishEvent, cancelEvent, eventActionError } = service)
+  ;({ createEvent, updateEvent, publishEvent, cancelEvent, eventActionError, listEvents, getEvent } = service)
 })
 
 after(async () => {
   if (vite) await vite.close()
+})
+
+test('admin queries send filters and pagination and parse list and detail', async () => {
+  const requests = []
+  api.defaults.adapter = async (config) => {
+    requests.push(config)
+    return config.url === '/admin/events'
+      ? { data: { data: { events: [draft], pagination: { current_page: 2, last_page: 3, per_page: 15, total: 40 } } }, status: 200, config, headers: {} }
+      : { data: { data: { event: draft } }, status: 200, config, headers: {} }
+  }
+  const result = await listEvents({ keyword: 'Hà Nội', status: 'DRAFT', page: 2, perPage: 15 })
+  assert.deepEqual(result.events, [draft])
+  assert.equal(result.pagination.total, 40)
+  assert.deepEqual(requests[0].params, { keyword: 'Hà Nội', status: 'DRAFT', page: 2, per_page: 15 })
+  assert.equal(requests[0].requiresAuth, true)
+  assert.deepEqual(await getEvent(8), draft)
+  assert.equal(requests[1].url, '/admin/events/8')
+  assert.equal(requests[1].requiresAuth, true)
+})
+
+test('admin queries omit empty filters and reject malformed responses', async () => {
+  let request
+  api.defaults.adapter = async (config) => {
+    request = config
+    return { data: { data: { events: [], pagination: {} } }, status: 200, config, headers: {} }
+  }
+  await assert.rejects(listEvents({ keyword: '', status: '', page: 1, perPage: 15 }), /không hợp lệ/)
+  assert.deepEqual(request.params, { page: 1, per_page: 15 })
+  api.defaults.adapter = async (config) => ({
+    data: { data: { event: { ...draft, id: 9 } } }, status: 200, config, headers: {},
+  })
+  await assert.rejects(getEvent(8), /không hợp lệ/)
 })
 
 test('create calls protected admin endpoint and returns the draft', async () => {

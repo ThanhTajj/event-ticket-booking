@@ -26,6 +26,7 @@ export function formatStatusReason(reason) {
   const reasons = {
     'Booking created.': 'Đơn đặt vé đã được tạo.',
     'Booking cancelled by owner.': 'Chủ đơn đã hủy đặt vé.',
+    'Booking expired after the payment deadline.': 'Đơn đặt vé đã hết hạn thanh toán.',
   }
   return reasons[reason] || reason
 }

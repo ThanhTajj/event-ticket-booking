@@ -8,14 +8,11 @@ const route = useRoute()
 const router = useRouter()
 const menuOpen = ref(false)
 const loggingOut = ref(false)
-const events = ref([])
 const busy = ref(false)
-provide('adminSessionEvents', events)
 provide('adminBusy', busy)
 provide('adminAuth', auth)
 
 watch(() => route.fullPath, () => { menuOpen.value = false })
-watch(() => auth.user?.id, () => { events.value = [] })
 
 async function logout() {
   if (loggingOut.value) return

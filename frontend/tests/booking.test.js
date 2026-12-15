@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { createServer } from 'vite'
+import { createRenderer, nextTick } from 'vue'
 
-let vite, api, createPinia, setActivePinia, useBookingStore, service, setApiAccessToken, setAuthenticationFailureHandler
+let vite, api, createPinia, setActivePinia, useBookingStore, service, display, setApiAccessToken, setAuthenticationFailureHandler
 const requests = []
 const stored = new Map()
 
@@ -24,6 +25,7 @@ before(async () => {
   const pinia = await vite.ssrLoadModule('pinia')
   const apiModule = await vite.ssrLoadModule('/src/services/api.js')
   service = await vite.ssrLoadModule('/src/services/bookingService.js')
+  display = await vite.ssrLoadModule('/src/services/display.js')
   ;({ createPinia, setActivePinia } = pinia)
   ;({ default: api, setApiAccessToken, setAuthenticationFailureHandler } = apiModule)
   ;({ useBookingStore } = await vite.ssrLoadModule('/src/stores/booking.js'))
@@ -371,6 +373,67 @@ test('booking errors are translated and distinguish rejection from uncertainty',
   assert.match(service.bookingError({ apiStatus: 401 }), /đăng nhập lại/)
   assert.match(service.bookingError({ isAxiosError: true }), /Không thể kết nối/)
   assert.match(service.bookingError({ apiStatus: 503 }), /Kết quả yêu cầu có thể chưa được xác định/)
+})
+
+test('expired status is Vietnamese and only pending bookings can be cancelled', () => {
+  assert.equal(display.formatStatus('EXPIRED'), 'Đã hết hạn')
+  assert.equal(display.formatStatusReason('Booking expired after the payment deadline.'), 'Đơn đặt vé đã hết hạn thanh toán.')
+  assert.equal(service.canCancelBookingStatus('PENDING_PAYMENT'), true)
+  assert.equal(service.canCancelBookingStatus('EXPIRED'), false)
+  assert.equal(service.canCancelBookingStatus('CONFIRMED'), false)
+  assert.equal(service.canCancelBookingStatus('CANCELLED'), false)
+})
+
+test('expired booking component hides cancellation and displays Vietnamese expiration notice', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const bookingModule = await vite.ssrLoadModule('/src/views/BookingDetailView.vue')
+  const authModule = await vite.ssrLoadModule('/src/stores/auth.js')
+  const vueRouter = await vite.ssrLoadModule('vue-router')
+  const router = vueRouter.createRouter({
+    history: vueRouter.createMemoryHistory(),
+    routes: [{ path: '/my-bookings/:id', name: 'booking-detail', component: bookingModule.default }],
+  })
+  await router.push('/my-bookings/BK-EXPIRED')
+  await router.isReady()
+
+  const auth = authModule.useAuthStore()
+  auth.user = { id: 7, name: 'Test User', role: 'user' }
+  auth.token = 'booking-test-token'
+
+  adapter(() => detailResponse('BK-EXPIRED', 'EXPIRED'))
+
+  const renderer = createRenderer({
+    patchProp() {},
+    insert(child, parent) { parent.children.push(child); child.parent = parent },
+    remove(child) { const index = child.parent?.children.indexOf(child) ?? -1; if (index >= 0) child.parent.children.splice(index, 1) },
+    createElement(type) { return { type, props: {}, children: [], parent: null } },
+    createText(text) { return { type: '#text', text, parent: null } },
+    createComment(text) { return { type: '#comment', text, parent: null } },
+    setText(node, text) { node.text = text },
+    setElementText(node, text) { node.children = [{ type: '#text', text, parent: node }] },
+    parentNode(node) { return node.parent },
+    nextSibling(node) { const siblings = node.parent?.children || []; return siblings[siblings.indexOf(node) + 1] || null },
+  })
+  const root = { type: 'root', props: {}, children: [], parent: null }
+  const app = renderer.createApp(bookingModule.default)
+  app.use(pinia)
+  app.use(router)
+  app.mount(root)
+
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  await nextTick()
+
+  function textContent(node) {
+    if (node.type === '#text') return node.text || ''
+    return (node.children || []).map(textContent).join('')
+  }
+
+  const text = textContent(root)
+  assert.match(text, /Đã hết hạn/)
+  assert.match(text, /Đơn đặt vé đã hết hạn thanh toán/)
+  assert.doesNotMatch(text, /Hủy đặt vé/)
+  app.unmount()
 })
 
 test('protected booking 401 invokes the existing authentication failure handler', async () => {

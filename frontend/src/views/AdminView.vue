@@ -1,13 +1,20 @@
 <script setup>
-import { inject, ref } from 'vue'
+import { inject, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import AdminEventForm from '../components/events/AdminEventForm.vue'
-import { cancelEvent, eventActionError, publishEvent } from '../services/adminEventService'
+import { cancelEvent, eventActionError, getEvent, listEvents, publishEvent } from '../services/adminEventService'
 import { formatStatus, requestError } from '../services/display'
 
-const events = inject('adminSessionEvents')
+const events = ref([])
 const busy = inject('adminBusy')
 const auth = inject('adminAuth')
+const loading = ref(false)
+const detailId = ref(null)
+const keywordInput = ref('')
+const statusInput = ref('')
+const filters = ref({ keyword: '', status: '' })
+const requestedPage = ref(1)
+const pagination = ref({ current_page: 1, last_page: 1, per_page: 15, total: 0 })
 const editing = ref(null)
 const formOpen = ref(false)
 const formBusy = ref(false)
@@ -16,6 +23,58 @@ const expandedId = ref(null)
 const message = ref('')
 const errorMessage = ref('')
 const dateFormat = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short' })
+
+async function load(page = requestedPage.value) {
+  requestedPage.value = page
+  loading.value = true
+  errorMessage.value = ''
+  try {
+    let result = await listEvents({ ...filters.value, page, perPage: 15 })
+    if (page > result.pagination.last_page) {
+      requestedPage.value = result.pagination.last_page
+      result = await listEvents({ ...filters.value, page: requestedPage.value, perPage: 15 })
+    }
+    events.value = result.events.map((event) => ({ event, uncertain: false }))
+    pagination.value = result.pagination
+    expandedId.value = null
+  } catch (error) {
+    events.value = []
+    errorMessage.value = requestError(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+function search() {
+  if (loading.value || formOpen.value || actionId.value !== null || detailId.value !== null) return
+  filters.value = { keyword: keywordInput.value.trim(), status: statusInput.value }
+  return load(1)
+}
+
+async function openEvent(entry, edit = false) {
+  if (detailId.value !== null || loading.value || actionId.value !== null || formOpen.value) return
+  if (!edit && expandedId.value === entry.event.id) {
+    expandedId.value = null
+    return
+  }
+  detailId.value = entry.event.id
+  errorMessage.value = ''
+  try {
+    entry.event = await getEvent(entry.event.id)
+    entry.uncertain = false
+    if (edit) openForm(entry.event)
+    else expandedId.value = entry.event.id
+  } catch (error) {
+    entry.uncertain = true
+    errorMessage.value = error.apiStatus === 404
+      ? 'Không tìm thấy sự kiện. Vui lòng tải lại danh sách.'
+      : requestError(error)
+  } finally {
+    detailId.value = null
+  }
+}
+
+onMounted(() => load(1))
 
 onBeforeRouteLeave(() => {
   if (busy.value && auth.isAuthenticated) {
@@ -36,14 +95,10 @@ function openForm(event = null) {
   errorMessage.value = ''
 }
 
-function save(event) {
-  const index = events.value.findIndex((item) => item.event.id === event.id)
-  const entry = { event, uncertain: false }
-  if (index === -1) events.value.unshift(entry)
-  else events.value.splice(index, 1, entry)
+function save() {
   formOpen.value = false
-  expandedId.value = event.id
   message.value = editing.value ? 'Đã cập nhật sự kiện.' : 'Đã tạo sự kiện bản nháp.'
+  load()
 }
 
 function markUncertain(id) {
@@ -52,7 +107,7 @@ function markUncertain(id) {
 }
 
 async function transition(entry, action) {
-  if (actionId.value !== null || formBusy.value || entry.uncertain) return
+  if (actionId.value !== null || formBusy.value || entry.uncertain || loading.value || detailId.value !== null) return
   if (action === 'publish' && entry.event.status !== 'DRAFT') return
   if (action === 'cancel' && !['DRAFT', 'PUBLISHED'].includes(entry.event.status)) return
   const label = action === 'publish' ? 'xuất bản' : 'hủy'
@@ -66,13 +121,14 @@ async function transition(entry, action) {
       ? await publishEvent(entry.event.id)
       : await cancelEvent(entry.event.id)
     message.value = action === 'publish' ? 'Đã xuất bản sự kiện.' : 'Đã hủy sự kiện.'
+    await load()
   } catch (error) {
     if (!error.apiStatus || error.apiStatus >= 500 || error.apiCode === 'EVENT_STATUS_CONFLICT' || error.apiStatus === 404) {
       entry.uncertain = true
     }
     errorMessage.value = eventActionError(error) || (
       entry.uncertain
-        ? 'Không thể xác nhận trạng thái sự kiện. Vui lòng liên hệ quản trị viên để kiểm tra.'
+        ? 'Không thể xác nhận trạng thái sự kiện. Vui lòng xem lại chi tiết hoặc tải lại danh sách.'
         : requestError(error)
     )
   } finally {
@@ -86,18 +142,32 @@ async function transition(entry, action) {
   <section class="admin-page" aria-labelledby="admin-events-title">
     <div class="page-heading">
       <h1 id="admin-events-title">Quản lý sự kiện</h1>
-      <button v-if="!formOpen" type="button" :disabled="actionId !== null" @click="openForm()">Tạo sự kiện</button>
+      <button v-if="!formOpen" type="button" :disabled="actionId !== null || loading || detailId !== null" @click="openForm()">Tạo sự kiện</button>
     </div>
-    <p class="notice">
-      API chưa cung cấp danh sách hoặc chi tiết sự kiện cho quản trị viên. Chỉ các sự kiện tạo trong phiên quản trị hiện tại
-      được hiển thị bên dưới; danh sách này không đầy đủ và sẽ mất khi tải lại hoặc rời trang quản trị.
-    </p>
+    <form class="filters" role="search" @submit.prevent="search">
+      <label for="admin-event-search">Tìm theo tên hoặc địa điểm</label>
+      <input id="admin-event-search" v-model="keywordInput" type="search" maxlength="255">
+      <label for="admin-event-status">Trạng thái</label>
+      <select id="admin-event-status" v-model="statusInput">
+        <option value="">Tất cả</option>
+        <option value="DRAFT">Bản nháp</option>
+        <option value="PUBLISHED">Đã xuất bản</option>
+        <option value="CANCELLED">Đã hủy</option>
+      </select>
+      <button type="submit" :disabled="loading || formOpen || actionId !== null || detailId !== null">Tìm kiếm</button>
+    </form>
     <p v-if="message" class="auth-success" role="status">{{ message }}</p>
     <p v-if="errorMessage" class="auth-error" role="alert">{{ errorMessage }}</p>
+    <p v-if="detailId !== null" role="status">Đang tải chi tiết sự kiện…</p>
+    <button v-if="errorMessage && events.length && !formOpen && actionId === null" type="button" class="button-secondary" @click="load()">Tải lại danh sách</button>
     <AdminEventForm v-if="formOpen" :key="editing?.id || 'new'" :event="editing"
       @saved="save" @uncertain="markUncertain" @busy="setFormBusy" @close="formOpen = false" />
-    <div v-if="!events.length" class="event-card" role="status">Chưa có sự kiện nào được tạo trong phiên này.</div>
-    <div v-for="entry in events" :key="entry.event.id" class="event-card">
+    <div v-if="loading" role="status">Đang tải danh sách sự kiện…</div>
+    <div v-else-if="errorMessage && !events.length" class="event-card">
+      <button type="button" @click="load()">Thử lại</button>
+    </div>
+    <div v-else-if="!events.length" class="event-card" role="status">Không có sự kiện phù hợp.</div>
+    <div v-for="entry in events" v-show="!loading" :key="entry.event.id" class="event-card">
       <h2>{{ entry.event.name }}</h2>
       <dl>
         <div><dt>Mã sự kiện</dt><dd>{{ entry.event.id }}</dd></div>
@@ -114,20 +184,25 @@ async function transition(entry, action) {
         </template>
       </dl>
       <p v-if="entry.uncertain" class="auth-error" role="alert">
-        Dữ liệu có thể đã thay đổi. Chưa thể xác minh lại vì thiếu API chi tiết quản trị.
+        Dữ liệu có thể đã thay đổi. Vui lòng xem lại chi tiết hoặc tải lại danh sách.
       </p>
       <div class="event-actions">
-        <button type="button" class="button-secondary" @click="expandedId = expandedId === entry.event.id ? null : entry.event.id">
+        <button type="button" class="button-secondary" :disabled="formOpen || actionId !== null || detailId !== null" @click="openEvent(entry)">
           {{ expandedId === entry.event.id ? 'Ẩn chi tiết' : 'Xem chi tiết' }}
         </button>
-        <button type="button" class="button-secondary" :disabled="entry.uncertain || formOpen || actionId !== null" @click="openForm(entry.event)">Chỉnh sửa</button>
-        <button v-if="entry.event.status === 'DRAFT'" type="button" :disabled="entry.uncertain || formOpen || actionId !== null" @click="transition(entry, 'publish')">
+        <button type="button" class="button-secondary" :disabled="entry.uncertain || formOpen || actionId !== null || detailId !== null" @click="openEvent(entry, true)">Chỉnh sửa</button>
+        <button v-if="entry.event.status === 'DRAFT'" type="button" :disabled="entry.uncertain || formOpen || actionId !== null || detailId !== null" @click="transition(entry, 'publish')">
           {{ actionId === entry.event.id ? 'Đang xử lý…' : 'Xuất bản' }}
         </button>
         <button v-if="['DRAFT', 'PUBLISHED'].includes(entry.event.status)" type="button" class="button-secondary"
-          :disabled="entry.uncertain || formOpen || actionId !== null" @click="transition(entry, 'cancel')">Hủy sự kiện</button>
+          :disabled="entry.uncertain || formOpen || actionId !== null || detailId !== null" @click="transition(entry, 'cancel')">Hủy sự kiện</button>
       </div>
     </div>
+    <nav v-if="!loading && !errorMessage && pagination.total" class="event-actions" aria-label="Phân trang sự kiện">
+      <button type="button" :disabled="pagination.current_page <= 1 || formOpen || actionId !== null || detailId !== null" @click="load(pagination.current_page - 1)">Trước</button>
+      <span>Trang {{ pagination.current_page }} / {{ pagination.last_page }} ({{ pagination.total }} sự kiện)</span>
+      <button type="button" :disabled="pagination.current_page >= pagination.last_page || formOpen || actionId !== null || detailId !== null" @click="load(pagination.current_page + 1)">Tiếp theo</button>
+    </nav>
   </section>
 </template>
 
@@ -135,8 +210,8 @@ async function transition(entry, action) {
 .admin-page { max-width: 900px; display: grid; gap: var(--space-4); }
 .page-heading, .event-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .page-heading { justify-content: space-between; }
-.notice, .event-card { padding: var(--space-6); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); overflow-wrap: anywhere; }
-.notice { border-left: 4px solid var(--color-primary); }
+.event-card { padding: var(--space-6); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); overflow-wrap: anywhere; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); margin: var(--space-4) 0; }
 dt { font-weight: 700; }
 dd { margin: 0; white-space: pre-wrap; }

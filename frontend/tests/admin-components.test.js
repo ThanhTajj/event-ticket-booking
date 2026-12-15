@@ -17,7 +17,8 @@ const draft = {
 
 function node(type, text = '') {
   return {
-    type, tagName: type.toUpperCase(), text, children: [], props: {}, parent: null,
+    type, tagName: type.toUpperCase(), text, children: [], props: {}, style: {}, parent: null,
+    get options() { return this.children.filter((child) => child.type === 'option') },
     addEventListener() {}, removeEventListener() {}, getRootNode: () => globalThis.document,
   }
 }
@@ -130,6 +131,18 @@ function response(config, event = draft) {
   return { config, status: 200, headers: {}, data: { data: { event } } }
 }
 
+function listResponse(config, events = [], pagination = {}) {
+  return {
+    config, status: 200, headers: {},
+    data: { data: { events, pagination: { current_page: 1, last_page: 1, per_page: 15, total: events.length, ...pagination } } },
+  }
+}
+
+async function settled() {
+  await new Promise((resolveTick) => setImmediate(resolveTick))
+  await vue.nextTick()
+}
+
 test('form validates, shows Laravel field errors and prevents duplicate creates', async () => {
   let count = 0
   let finish
@@ -185,29 +198,144 @@ test('edit submits updated fields to the API', async () => {
   app.unmount()
 })
 
-test('session list shows empty state, transitions, booking error and cancelled state', async () => {
-  const entries = vue.ref([])
-  const busy = vue.ref(false)
-  const { root, app } = mount(View, {}, { adminSessionEvents: entries, adminBusy: busy, adminAuth: { isAuthenticated: true } })
-  assert.match(text(root), /Chưa có sự kiện nào được tạo trong phiên này/)
-  entries.value.push({ event: { ...draft }, uncertain: false })
-  await vue.nextTick()
+test('list loads on mount and reload, filters, paginates and fetches fresh details for editing', async () => {
+  const requests = []
+  api.defaults.adapter = async (config) => {
+    requests.push(config)
+    if (config.url === '/admin/events/8') return response(config, { ...draft, name: 'Tên mới từ máy chủ' })
+    return listResponse(config, [draft], { current_page: config.params.page, last_page: 2, total: 16 })
+  }
+  const { root, app } = mount(View, {}, { adminBusy: vue.ref(false), adminAuth: { isAuthenticated: true } })
+  await settled()
+  assert.match(text(root), /Sự kiện/)
+  assert.match(text(root), /Trang 1 \/ 2/)
+  await button(root, 'Tiếp theo').props.onClick()
+  await settled()
+  assert.equal(requests.at(-1).params.page, 2)
+  find(root, (item) => item.props.id === 'admin-event-search').props['onUpdate:modelValue'](' Hà Nội ')
+  find(root, (item) => item.props.id === 'admin-event-status').props['onUpdate:modelValue']('DRAFT')
+  await find(root, (item) => item.props.role === 'search').props.onSubmit({ preventDefault() {} })
+  await settled()
+  assert.deepEqual(requests.at(-1).params, { keyword: 'Hà Nội', status: 'DRAFT', page: 1, per_page: 15 })
+  await button(root, 'Chỉnh sửa').props.onClick()
+  await settled()
+  assert.equal(requests.at(-1).url, '/admin/events/8')
+  assert.equal(find(root, (item) => item.props.id === 'event-name').value, 'Tên mới từ máy chủ')
+  app.unmount()
+  const again = mount(View, {}, { adminBusy: vue.ref(false), adminAuth: { isAuthenticated: true } })
+  await settled()
+  assert.equal(requests.at(-1).url, '/admin/events')
+  assert.match(text(again.root), /Sự kiện/)
+  again.app.unmount()
+})
+
+test('list reports loading, empty and request errors with retry', async () => {
+  let finish
+  api.defaults.adapter = (config) => new Promise((resolveResponse) => { finish = () => resolveResponse(listResponse(config)) })
+  const { root, app } = mount(View, {}, { adminBusy: vue.ref(false), adminAuth: { isAuthenticated: true } })
+  await settled()
+  assert.match(text(root), /Đang tải danh sách/)
+  finish()
+  await settled()
+  assert.match(text(root), /Không có sự kiện phù hợp/)
+  api.defaults.adapter = async (config) => {
+    const error = new Error('Forbidden')
+    error.config = config
+    error.response = { status: 403, data: {} }
+    throw error
+  }
+  await find(root, (item) => item.props.role === 'search').props.onSubmit({ preventDefault() {} })
+  await settled()
+  assert.match(text(root), /không có quyền/)
+  api.defaults.adapter = async (config) => listResponse(config, [draft])
+  await button(root, 'Thử lại').props.onClick()
+  await settled()
   assert.match(text(root), /Bản nháp/)
-  api.defaults.adapter = async (config) => response(config, { ...draft, status: 'PUBLISHED' })
+  app.unmount()
+})
+
+test('creating an event refreshes the server list', async () => {
+  const requests = []
+  let created = false
+  api.defaults.adapter = async (config) => {
+    requests.push(config)
+    if (config.method === 'post') {
+      created = true
+      return response(config)
+    }
+    return listResponse(config, created ? [draft] : [])
+  }
+  const { root, app } = mount(View, {}, { adminBusy: vue.ref(false), adminAuth: { isAuthenticated: true } })
+  await settled()
+  await button(root, 'Tạo sự kiện').props.onClick()
+  await vue.nextTick()
+  for (const [field, value] of Object.entries({
+    name: 'Sự kiện', slug: 'su-kien', location: 'Hà Nội',
+    start_at: '2027-01-02T10:00', end_at: '2027-01-02T12:00',
+    sale_start_at: '2027-01-01T10:00', sale_end_at: '2027-01-01T12:00',
+  })) fill(root, field, value)
+  await find(root, (item) => item.type === 'form' && item.props.role !== 'search').props.onSubmit({ preventDefault() {} })
+  await settled()
+  assert.deepEqual(requests.map(({ method, url }) => [method, url]), [
+    ['get', '/admin/events'], ['post', '/admin/events'], ['get', '/admin/events'],
+  ])
+  assert.match(text(root), /Đã tạo sự kiện bản nháp/)
+  assert.match(text(root), /Bản nháp/)
+  app.unmount()
+})
+
+test('a removed last page is reloaded at the new last page after a transition', async () => {
+  let cancelled = false
+  const pages = []
+  api.defaults.adapter = async (config) => {
+    if (config.method === 'post') {
+      cancelled = true
+      return response(config, { ...draft, status: 'CANCELLED' })
+    }
+    pages.push(config.params.page)
+    if (cancelled) return listResponse(config, [], { current_page: config.params.page, last_page: 1, total: 0 })
+    return listResponse(config, [draft], { current_page: config.params.page, last_page: 2, total: 16 })
+  }
+  const { root, app } = mount(View, {}, { adminBusy: vue.ref(false), adminAuth: { isAuthenticated: true } })
+  await settled()
+  await button(root, 'Tiếp theo').props.onClick()
+  await settled()
+  await button(root, 'Hủy sự kiện').props.onClick()
+  await settled()
+  assert.deepEqual(pages, [1, 2, 2, 1])
+  assert.match(text(root), /Không có sự kiện phù hợp/)
+  app.unmount()
+})
+
+test('list transitions refresh server data and display booking conflicts', async () => {
+  let current = { ...draft }
+  api.defaults.adapter = async (config) => {
+    if (config.method === 'get') return listResponse(config, [current])
+    if (config.url.endsWith('/publish')) current = { ...current, status: 'PUBLISHED' }
+    else {
+      const error = new Error('Conflict')
+      error.config = config
+      error.response = { status: 409, data: { code: 'EVENT_HAS_BOOKINGS' } }
+      throw error
+    }
+    return response(config, current)
+  }
+  const busy = vue.ref(false)
+  const { root, app } = mount(View, {}, { adminBusy: busy, adminAuth: { isAuthenticated: true } })
+  await settled()
+  assert.match(text(root), /Bản nháp/)
   await button(root, 'Xuất bản').props.onClick()
   await vue.nextTick()
   assert.match(text(root), /Đã xuất bản sự kiện/)
   assert.equal(button(root, 'Xuất bản'), undefined)
-  api.defaults.adapter = async (config) => {
-    const error = new Error('Conflict')
-    error.config = config
-    error.response = { status: 409, data: { code: 'EVENT_HAS_BOOKINGS' } }
-    throw error
-  }
   await button(root, 'Hủy sự kiện').props.onClick()
   await vue.nextTick()
   assert.match(text(root), /Không thể hủy sự kiện đã có đơn đặt vé/)
-  api.defaults.adapter = async (config) => response(config, { ...draft, status: 'CANCELLED' })
+  api.defaults.adapter = async (config) => {
+    if (config.method === 'get') return listResponse(config, [current])
+    current = { ...current, status: 'CANCELLED' }
+    return response(config, current)
+  }
   await button(root, 'Hủy sự kiện').props.onClick()
   await vue.nextTick()
   assert.match(text(root), /Đã hủy sự kiện/)
@@ -216,11 +344,12 @@ test('session list shows empty state, transitions, booking error and cancelled s
 })
 
 test('pending transitions cannot be duplicated and uncertain status disables further actions', async () => {
-  const entries = vue.ref([{ event: { ...draft }, uncertain: false }])
   const busy = vue.ref(false)
   let count = 0
   let fail
   api.defaults.adapter = async (config) => {
+    if (config.url === '/admin/events/8') return response(config)
+    if (config.method === 'get') return listResponse(config, [draft])
     count++
     return new Promise((resolveResponse, rejectResponse) => {
       fail = () => {
@@ -230,7 +359,8 @@ test('pending transitions cannot be duplicated and uncertain status disables fur
       }
     })
   }
-  const { root, app } = mount(View, {}, { adminSessionEvents: entries, adminBusy: busy, adminAuth: { isAuthenticated: true } })
+  const { root, app } = mount(View, {}, { adminBusy: busy, adminAuth: { isAuthenticated: true } })
+  await settled()
   const pending = button(root, 'Xuất bản').props.onClick()
   await vue.nextTick()
   assert.equal(busy.value, true)
@@ -245,14 +375,18 @@ test('pending transitions cannot be duplicated and uncertain status disables fur
   assert.match(text(root), /Không thể xác nhận trạng thái sự kiện/)
   assert.equal(button(root, 'Xuất bản').props.disabled, true)
   assert.equal(button(root, 'Chỉnh sửa').props.disabled, true)
+  await button(root, 'Xem chi tiết').props.onClick()
+  await settled()
+  assert.equal(button(root, 'Chỉnh sửa').props.disabled, false)
   app.unmount()
 })
 
 test('a pending operation blocks navigation but not an expired session redirect', () => {
+  api.defaults.adapter = async (config) => listResponse(config)
   const busy = vue.ref(true)
   const auth = vue.reactive({ isAuthenticated: true })
   const { app, record } = mount(View, {}, {
-    adminSessionEvents: vue.ref([]), adminBusy: busy, adminAuth: auth,
+    adminBusy: busy, adminAuth: auth,
   })
   const guard = [...record.leaveGuards][0]
   assert.equal(guard(), false)

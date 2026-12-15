@@ -163,3 +163,7 @@ export function formatBookingDate(value) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('vi-VN')
 }
+
+export function canCancelBookingStatus(status) {
+  return status === 'PENDING_PAYMENT'
+}
