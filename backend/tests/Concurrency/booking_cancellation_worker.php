@@ -4,11 +4,14 @@ use App\Exceptions\BookingConflictException;
 use App\Models\User;
 use App\Services\BookingService;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\IsolatedTestDatabase;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+IsolatedTestDatabase::configureLaravel();
 
 if (count($argv) !== 6) {
     fwrite(STDERR, "Invalid worker arguments.\n");
@@ -49,18 +52,22 @@ try {
         'pid' => getmypid(),
         'status' => 'success',
         'cancelled' => $result !== null,
+        'database' => DB::selectOne('SELECT DATABASE() AS database_name')->database_name,
     ], JSON_UNESCAPED_SLASHES));
 } catch (Throwable $exception) {
     $code = $exception instanceof BookingConflictException
         ? $exception->errorCode
         : null;
+    $expectedConflict = $exception instanceof BookingConflictException;
 
     file_put_contents($resultFile, json_encode([
         'worker' => $workerId,
         'pid' => getmypid(),
-        'status' => 'error',
+        'status' => $expectedConflict ? 'conflict' : 'error',
         'code' => $code,
         'class' => $exception::class,
         'message' => $exception->getMessage(),
+        'database' => DB::selectOne('SELECT DATABASE() AS database_name')->database_name,
     ], JSON_UNESCAPED_SLASHES));
+    exit($expectedConflict ? 0 : 1);
 }

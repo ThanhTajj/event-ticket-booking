@@ -36,6 +36,26 @@ Laravel is a web application framework with expressive, elegant syntax. We belie
 
 Laravel is accessible, powerful, and provides tools required for large, robust applications.
 
+### Booking expiration scheduler
+
+The Docker Compose stack includes a `scheduler` service that runs Laravel's
+`php artisan schedule:work` process. It executes `bookings:expire --limit=100`
+once per minute and may be started with:
+
+```sh
+docker compose up -d scheduler
+```
+
+The scheduler also runs automatically when the full stack is started with
+`docker compose up -d`. For a manual batch outside Docker, run:
+
+The scheduler waits for the database and `cache_locks` table before starting
+`schedule:work`; it does not run migrations or reset database data.
+
+```sh
+php artisan bookings:expire --limit=100
+```
+
 ## Learning Laravel
 
 Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.

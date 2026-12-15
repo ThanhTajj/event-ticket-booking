@@ -4,12 +4,15 @@ namespace Tests\Feature;
 
 use App\Models\Booking;
 use App\Models\Event;
+use App\Models\IdempotencyKey;
 use App\Models\TicketType;
 use App\Models\User;
+use App\Services\BookingService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use Tests\Support\IsolatedTestDatabase;
 use Tests\TestCase;
 
 class BookingEngineTest extends TestCase
@@ -20,6 +23,8 @@ class BookingEngineTest extends TestCase
 
     private string $previousDefaultConnection;
 
+    private ?array $previousMysqlConnection;
+
     private string $runIdentifier;
 
     protected function setUp(): void
@@ -28,36 +33,9 @@ class BookingEngineTest extends TestCase
 
         $this->runIdentifier = bin2hex(random_bytes(6));
         $this->previousDefaultConnection = config('database.default');
+        $this->previousMysqlConnection = config('database.connections.mysql');
 
-        $host = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_HOST');
-        $port = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_PORT');
-        $database = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_DATABASE');
-
-        if ($host !== '127.0.0.1' || $database !== self::TEST_DATABASE || ! ctype_digit($port)) {
-            throw new RuntimeException('Booking tests require the isolated local test database.');
-        }
-
-        $connection = config('database.connections.mysql');
-        $connection['url'] = null;
-        $connection['host'] = $host;
-        $connection['port'] = $port;
-        $connection['database'] = $database;
-        $connection['username'] = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_USERNAME');
-        $connection['password'] = $this->requiredTestSetting('RELATIONSHIP_TEST_DB_PASSWORD');
-
-        Config::set('database.connections.mysql', $connection);
-        Config::set('database.default', 'mysql');
-        DB::purge('mysql');
-        DB::setDefaultConnection('mysql');
-
-        if (DB::connection()->getDriverName() !== 'mysql') {
-            throw new RuntimeException('Booking tests must use the MySQL driver.');
-        }
-
-        $actualDatabase = DB::selectOne('SELECT DATABASE() AS database_name')->database_name;
-        if ($actualDatabase !== self::TEST_DATABASE) {
-            throw new RuntimeException('Booking tests connected to an unexpected database.');
-        }
+        IsolatedTestDatabase::configureLaravel();
 
         DB::beginTransaction();
         $this->testTransactionStarted = true;
@@ -65,13 +43,18 @@ class BookingEngineTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->testTransactionStarted) {
-            DB::rollBack();
+        try {
+            if ($this->testTransactionStarted) {
+                DB::rollBack();
+                $this->testTransactionStarted = false;
+            }
+        } finally {
+            DB::purge('mysql');
+            Config::set('database.connections.mysql', $this->previousMysqlConnection);
+            Config::set('database.default', $this->previousDefaultConnection);
+            DB::setDefaultConnection($this->previousDefaultConnection);
+            parent::tearDown();
         }
-
-        DB::setDefaultConnection($this->previousDefaultConnection);
-        Config::set('database.default', $this->previousDefaultConnection);
-        parent::tearDown();
     }
 
     public function test_authenticated_user_can_create_booking_and_inventory_is_reserved(): void
@@ -458,6 +441,116 @@ class BookingEngineTest extends TestCase
 
         $this->assertDatabaseCount('bookings', 1);
         $this->assertSame(2, $ticketType->fresh()->reserved_quantity);
+    }
+
+    public function test_completed_idempotency_resource_missing_does_not_create_a_new_booking(): void
+    {
+        $user = $this->createUser();
+        $event = $this->createEvent('PUBLISHED');
+        $ticketType = $this->createTicketType($event, ['total_quantity' => 5]);
+        $payload = [
+            'event_id' => $event->id,
+            'items' => [['ticket_type_id' => $ticketType->id, 'quantity' => 2]],
+        ];
+        $key = 'missing-resource-'.$this->runIdentifier;
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('Idempotency-Key', $key)
+            ->postJson('/api/v1/bookings', $payload)
+            ->assertCreated();
+
+        $idempotency = IdempotencyKey::query()
+            ->where('user_id', $user->id)
+            ->where('key', $key)
+            ->firstOrFail();
+        $booking = Booking::query()->findOrFail($idempotency->resource_id);
+
+        $booking->statusHistories()->delete();
+        $booking->bookingItems()->delete();
+        $booking->delete();
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('Idempotency-Key', $key)
+            ->postJson('/api/v1/bookings', $payload)
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'IDEMPOTENCY_RESOURCE_MISSING');
+
+        $this->assertDatabaseCount('bookings', 0);
+        $this->assertDatabaseHas('idempotency_keys', [
+            'id' => $idempotency->id,
+            'status' => 'COMPLETED',
+            'resource_type' => 'Booking',
+            'resource_id' => $booking->id,
+        ]);
+    }
+
+    public function test_completed_idempotency_resource_type_must_be_booking(): void
+    {
+        $user = $this->createUser();
+        $event = $this->createEvent('PUBLISHED');
+        $ticketType = $this->createTicketType($event, ['total_quantity' => 5]);
+        $payload = [
+            'event_id' => $event->id,
+            'items' => [['ticket_type_id' => $ticketType->id, 'quantity' => 1]],
+        ];
+        $key = 'invalid-resource-type-'.$this->runIdentifier;
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('Idempotency-Key', $key)
+            ->postJson('/api/v1/bookings', $payload)
+            ->assertCreated();
+
+        $idempotency = IdempotencyKey::query()
+            ->where('user_id', $user->id)
+            ->where('key', $key)
+            ->firstOrFail();
+        $idempotency->forceFill(['resource_type' => 'Payment']);
+        $idempotency->save();
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('Idempotency-Key', $key)
+            ->postJson('/api/v1/bookings', $payload)
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'IDEMPOTENCY_RESOURCE_MISSING');
+
+        $this->assertDatabaseCount('bookings', 1);
+        $this->assertDatabaseHas('idempotency_keys', [
+            'id' => $idempotency->id,
+            'status' => 'COMPLETED',
+            'resource_type' => 'Payment',
+        ]);
+    }
+
+    public function test_replay_after_expiration_returns_current_expired_booking(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-01 12:00:00', 'UTC'));
+        $user = $this->createUser();
+        $event = $this->createEvent('PUBLISHED');
+        $ticketType = $this->createTicketType($event, ['total_quantity' => 5]);
+        $payload = [
+            'event_id' => $event->id,
+            'items' => [['ticket_type_id' => $ticketType->id, 'quantity' => 2]],
+        ];
+        $key = 'expired-replay-'.$this->runIdentifier;
+
+        $first = $this->actingAs($user, 'sanctum')
+            ->withHeader('Idempotency-Key', $key)
+            ->postJson('/api/v1/bookings', $payload)
+            ->assertCreated();
+
+        $bookingCode = $first->json('data.booking.code');
+        $booking = Booking::query()->where('code', $bookingCode)->firstOrFail();
+        $booking->expires_at = now()->subMinute();
+        $booking->save();
+
+        app(BookingService::class)->expireExpiredBookings();
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('Idempotency-Key', $key)
+            ->postJson('/api/v1/bookings', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.booking.status', 'EXPIRED')
+            ->assertJsonPath('data.booking.code', $bookingCode);
     }
 
     public function test_same_key_with_different_payload_returns_conflict(): void

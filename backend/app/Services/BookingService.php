@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\BookingStatus;
 use App\Enums\EventStatus;
 use App\Enums\TicketTypeStatus;
 use App\Exceptions\BookingConflictException;
@@ -18,9 +19,11 @@ use Illuminate\Support\Facades\DB;
 
 class BookingService
 {
+    private const EXPIRATION_BATCH_LIMIT = 100;
+
     public function cancel(User $user, string $identifier): ?Booking
     {
-        return DB::transaction(function () use ($user, $identifier): ?Booking {
+        $cancelled = DB::transaction(function () use ($user, $identifier): ?Booking {
             $booking = Booking::query()
                 ->when(
                     ctype_digit($identifier),
@@ -35,7 +38,25 @@ class BookingService
                 return null;
             }
 
-            if ($booking->status !== 'PENDING_PAYMENT') {
+            $now = now()->utc();
+
+            if (
+                $booking->status === BookingStatus::PENDING_PAYMENT->value
+                && $booking->expires_at->lte($now)
+            ) {
+                $this->expireLockedBooking($booking, $now);
+                $booking->loadMissing([
+                    'event',
+                    'bookingItems.ticketType',
+                    'payments',
+                    'statusHistories',
+                    'tickets',
+                ]);
+
+                return $booking;
+            }
+
+            if ($booking->status !== BookingStatus::PENDING_PAYMENT->value) {
                 throw new BookingConflictException(
                     'BOOKING_NOT_CANCELLABLE',
                     'The booking is not cancellable.'
@@ -87,7 +108,6 @@ class BookingService
                 $ticketType->save();
             }
 
-            $now = now()->utc();
             $booking->status = 'CANCELLED';
             $booking->cancelled_at = $now;
             $booking->save();
@@ -109,6 +129,137 @@ class BookingService
 
             return $booking;
         }, 3);
+
+        if ($cancelled?->status === BookingStatus::EXPIRED->value) {
+            throw new BookingConflictException(
+                'BOOKING_NOT_CANCELLABLE',
+                'The booking has expired.'
+            );
+        }
+
+        return $cancelled;
+    }
+
+    public function expireExpiredBookings(int $limit = self::EXPIRATION_BATCH_LIMIT): int
+    {
+        $limit = max(1, min($limit, self::EXPIRATION_BATCH_LIMIT));
+        $now = now()->utc();
+
+        $ids = Booking::query()
+            ->where('status', BookingStatus::PENDING_PAYMENT->value)
+            ->where('expires_at', '<=', $now)
+            ->orderBy('id')
+            ->limit($limit)
+            ->pluck('id');
+
+        $expired = 0;
+
+        foreach ($ids as $id) {
+            if ($this->expireExpiredBooking((int) $id, $now)) {
+                $expired++;
+            }
+        }
+
+        return $expired;
+    }
+
+    public function expireExpiredBooking(int $bookingId, ?Carbon $now = null): bool
+    {
+        $now ??= now()->utc();
+
+        return DB::transaction(function () use ($bookingId, $now): bool {
+            $booking = Booking::query()
+                ->lockForUpdate()
+                ->find($bookingId);
+
+            if (
+                $booking === null
+                || $booking->status !== BookingStatus::PENDING_PAYMENT->value
+                || $booking->expires_at === null
+                || $booking->expires_at->gt($now)
+            ) {
+                return false;
+            }
+
+            $this->expireLockedBooking($booking, $now);
+
+            return true;
+        }, 3);
+    }
+
+    private function expireLockedBooking(Booking $booking, Carbon $now): void
+    {
+        if (
+            $booking->status !== BookingStatus::PENDING_PAYMENT->value
+            || $booking->expires_at === null
+            || $booking->expires_at->gt($now)
+        ) {
+            return;
+        }
+
+        $items = $booking->bookingItems()
+            ->get(['id', 'ticket_type_id', 'quantity']);
+
+        $quantitiesByTicketType = [];
+        foreach ($items as $item) {
+            $ticketTypeId = (int) $item->ticket_type_id;
+            $quantitiesByTicketType[$ticketTypeId] =
+                ($quantitiesByTicketType[$ticketTypeId] ?? 0) + (int) $item->quantity;
+        }
+        ksort($quantitiesByTicketType);
+
+        $ticketTypeIds = array_keys($quantitiesByTicketType);
+        $ticketTypes = collect();
+
+        if ($ticketTypeIds !== []) {
+            $ticketTypes = TicketType::query()
+                ->whereIn('id', $ticketTypeIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+        }
+
+        foreach ($ticketTypeIds as $ticketTypeId) {
+            $ticketType = $ticketTypes->get($ticketTypeId);
+            $quantity = $quantitiesByTicketType[$ticketTypeId];
+
+            if ($ticketType === null) {
+                throw new BookingConflictException(
+                    'INVENTORY_INCONSISTENT',
+                    'A ticket type reserved by the booking no longer exists.'
+                );
+            }
+
+            if ((int) $ticketType->reserved_quantity < $quantity) {
+                throw new BookingConflictException(
+                    'INVENTORY_INCONSISTENT',
+                    'Reserved inventory is lower than the quantity held by the booking.'
+                );
+            }
+        }
+
+        foreach ($ticketTypeIds as $ticketTypeId) {
+            $ticketType = $ticketTypes->get($ticketTypeId);
+            $ticketType->reserved_quantity =
+                (int) $ticketType->reserved_quantity - $quantitiesByTicketType[$ticketTypeId];
+            $ticketType->save();
+        }
+
+        $booking->status = BookingStatus::EXPIRED->value;
+        $booking->save();
+
+        $this->recordStatusHistory($booking, [
+            'from_status' => BookingStatus::PENDING_PAYMENT->value,
+            'to_status' => BookingStatus::EXPIRED->value,
+            'reason' => 'Booking expired after the payment deadline.',
+            'created_at' => $now,
+        ]);
+    }
+
+    protected function recordStatusHistory(Booking $booking, array $attributes): void
+    {
+        $booking->statusHistories()->forceCreate($attributes);
     }
 
     public function listForUser(User $user, int $perPage, int $page): LengthAwarePaginator
@@ -174,16 +325,23 @@ class BookingService
             );
 
             if ($idempotency->status === 'COMPLETED') {
-                if (is_array($idempotency->response_data) && isset($idempotency->response_data['booking'])) {
-                    return [
-                        'booking' => $idempotency->response_data['booking'],
-                        'reused' => true,
-                    ];
+                if ($idempotency->resource_type !== 'Booking') {
+                    throw new BookingConflictException(
+                        'IDEMPOTENCY_RESOURCE_MISSING',
+                        'The completed idempotency record does not reference a valid booking resource.'
+                    );
                 }
 
                 $existingBooking = Booking::query()
                     ->whereKey($idempotency->resource_id)
                     ->where('user_id', $user->id)
+                    ->with([
+                        'event',
+                        'bookingItems.ticketType',
+                        'payments',
+                        'statusHistories',
+                        'tickets',
+                    ])
                     ->first();
 
                 if ($existingBooking !== null) {
@@ -196,6 +354,11 @@ class BookingService
                         'reused' => true,
                     ];
                 }
+
+                throw new BookingConflictException(
+                    'IDEMPOTENCY_RESOURCE_MISSING',
+                    'The booking referenced by this completed idempotency key no longer exists.'
+                );
             }
 
             if (! $isNewIdempotencyRecord && $idempotency->status === 'PROCESSING') {
