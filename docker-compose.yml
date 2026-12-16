@@ -10,13 +10,14 @@
     environment:
       APP_ENV: local
       APP_DEBUG: "true"
+      APP_URL: ${APP_URL:-http://localhost:8080}
       DB_CONNECTION: mysql
       DB_HOST: mysql
       DB_PORT: 3306
       DB_DATABASE: ${DB_DATABASE}
       DB_USERNAME: ${DB_USERNAME}
       DB_PASSWORD: ${DB_PASSWORD}
-    command: sh -c "composer install --no-interaction --prefer-dist && php-fpm"
+    command: sh -c "composer install --no-interaction --prefer-dist && php artisan storage:link --force && php-fpm"
     depends_on:
       mysql:
         condition: service_healthy

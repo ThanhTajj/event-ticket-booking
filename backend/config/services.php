@@ -35,4 +35,15 @@ return [
         ],
     ],
 
+    'sepay' => [
+        'enabled' => env('SEPAY_ENABLED', false),
+        'bank_code' => env('SEPAY_BANK_CODE'),
+        'gateway' => env('SEPAY_GATEWAY'),
+        'account_number' => env('SEPAY_ACCOUNT_NUMBER'),
+        'account_name' => env('SEPAY_ACCOUNT_NAME'),
+        'api_key' => env('SEPAY_API_KEY', env('SEPAY_WEBHOOK_API_KEY')),
+        'webhook_url' => env('SEPAY_WEBHOOK_URL'),
+        'qr_base_url' => env('SEPAY_QR_BASE_URL', 'https://vietqr.app/img'),
+    ],
+
 ];

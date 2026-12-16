@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\EventStatus;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -45,6 +46,22 @@ class Event extends Model
             'sale_end_at' => 'datetime',
             'status' => EventStatus::class,
         ];
+    }
+
+    public function scopePubliclyAvailable(Builder $query, ?Carbon $now = null): Builder
+    {
+        $now ??= now()->utc();
+
+        return $query
+            ->where('status', EventStatus::PUBLISHED->value)
+            ->where('end_at', '>', $now);
+    }
+
+    public function isPubliclyAvailable(?Carbon $now = null): bool
+    {
+        $now ??= now()->utc();
+
+        return $this->status === EventStatus::PUBLISHED && $this->end_at->gt($now);
     }
 
     public function creator(): BelongsTo

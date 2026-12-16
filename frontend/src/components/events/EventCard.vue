@@ -7,7 +7,7 @@ const props = defineProps({
 })
 
 const imageFailed = ref(false)
-const imageUrl = computed(() => resolveEventImageUrl(props.event.image_path))
+const imageUrl = computed(() => resolveEventImageUrl(props.event.image_path, props.event.image_url))
 
 watch(imageUrl, () => {
   imageFailed.value = false

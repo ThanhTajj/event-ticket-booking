@@ -1,20 +1,9 @@
 export function ticketTypeFormValues(ticketType = null) {
-  const localDate = (value) => {
-    if (!value) return ''
-    const date = new Date(value)
-    const pad = (number, width = 2) => String(number).padStart(width, '0')
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-      `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.` +
-      `${pad(date.getMilliseconds(), 3)}`
-  }
-
   return {
     name: ticketType?.name || '',
     description: ticketType?.description || '',
     price: ticketType?.price || '',
     total_quantity: ticketType ? String(ticketType.total_quantity) : '',
-    sale_start_at: localDate(ticketType?.sale_start_at),
-    sale_end_at: localDate(ticketType?.sale_end_at),
     status: ticketType?.status || 'ACTIVE',
   }
 }
@@ -41,36 +30,18 @@ export function validateTicketType(form, existing = null) {
     errors.total_quantity = `Tổng số lượng không được thấp hơn ${committedQuantity} vé đã giữ và đã bán.`
   }
 
-  for (const field of ['sale_start_at', 'sale_end_at']) {
-    if (form[field] && !Number.isFinite(Date.parse(form[field]))) {
-      errors[field] = 'Thời gian không hợp lệ.'
-    }
-  }
-  if (!errors.sale_start_at && !errors.sale_end_at && form.sale_start_at && form.sale_end_at &&
-      Date.parse(form.sale_end_at) <= Date.parse(form.sale_start_at)) {
-    errors.sale_end_at = 'Thời gian kết thúc bán phải sau thời gian bắt đầu bán.'
-  }
   if (!['ACTIVE', 'INACTIVE'].includes(form.status)) {
     errors.status = 'Trạng thái không hợp lệ.'
   }
   return errors
 }
 
-export function ticketTypePayload(form, original = null) {
-  const originalValues = original ? ticketTypeFormValues(original) : null
-  const dateValue = (field) => {
-    if (!form[field]) return null
-    if (originalValues && form[field] === originalValues[field]) return original[field]
-    return new Date(form[field]).toISOString()
-  }
-
+export function ticketTypePayload(form) {
   return {
     name: form.name.trim(),
     description: form.description.trim() || null,
     price: Number(form.price),
     total_quantity: Number(form.total_quantity),
-    sale_start_at: dateValue('sale_start_at'),
-    sale_end_at: dateValue('sale_end_at'),
     status: form.status,
   }
 }

@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\BookingStatus;
-use App\Enums\EventStatus;
 use App\Enums\TicketTypeStatus;
 use App\Exceptions\BookingConflictException;
 use App\Http\Resources\BookingResource;
@@ -382,14 +381,14 @@ class BookingService
                 ->lockForUpdate()
                 ->findOrFail($normalized['event_id']);
 
-            if ($event->status !== EventStatus::PUBLISHED) {
+            $now = now()->utc();
+
+            if (! $event->isPubliclyAvailable($now)) {
                 throw new BookingConflictException(
                     'EVENT_NOT_ON_SALE',
                     'The event is not published or not available for booking.'
                 );
             }
-
-            $now = now()->utc();
 
             $ticketTypeIds = array_keys($normalized['items']);
             $ticketTypes = TicketType::query()
@@ -424,12 +423,9 @@ class BookingService
                     );
                 }
 
-                $saleStart = $ticketType->sale_start_at ?? $event->sale_start_at;
-                $saleEnd = $ticketType->sale_end_at ?? $event->sale_end_at;
-
                 if (
-                    ($saleStart !== null && $now->lessThan($saleStart))
-                    || ($saleEnd !== null && $now->greaterThan($saleEnd))
+                    $now->lessThan($event->sale_start_at)
+                    || $now->greaterThan($event->sale_end_at)
                 ) {
                     throw new BookingConflictException(
                         'TICKET_TYPE_UNAVAILABLE',

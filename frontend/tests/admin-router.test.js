@@ -38,8 +38,25 @@ after(async () => {
   delete globalThis.sessionStorage
 })
 
+test('the event list is the home page and the legacy URL redirects to it', async () => {
+  await router.push('/')
+  assert.equal(router.currentRoute.value.name, 'home')
+  assert.equal(router.currentRoute.value.path, '/')
+  assert.equal(router.currentRoute.value.redirectedFrom, undefined)
+
+  await router.push('/events?keyword=music&page=2')
+  assert.equal(router.currentRoute.value.name, 'home')
+  assert.equal(router.currentRoute.value.fullPath, '/?keyword=music&page=2')
+  assert.equal(router.currentRoute.value.redirectedFrom?.path, '/events')
+
+  const homeRoute = router.getRoutes().find((route) => route.name === 'home')
+  const legacyRoute = router.getRoutes().find((route) => route.name === 'events-legacy')
+  assert.equal(homeRoute?.components.default != null, true)
+  assert.equal(typeof legacyRoute?.redirect, 'function')
+})
+
 test('admin routes redirect guests and deny non-admin users', async () => {
-  for (const path of ['/admin', '/admin/events']) {
+  for (const path of ['/admin', '/admin/events', '/admin/check-in', '/admin/check-in/history', '/my-tickets', '/my-tickets/1']) {
     await router.push(path)
     assert.equal(router.currentRoute.value.name, 'login')
     assert.equal(router.currentRoute.value.query.redirect, path)
@@ -48,15 +65,38 @@ test('admin routes redirect guests and deny non-admin users', async () => {
   auth.user = { id: 2, role: 'user' }
   await router.push('/admin/events')
   assert.equal(router.currentRoute.value.name, 'forbidden')
+  await router.push('/admin/check-in')
+  assert.equal(router.currentRoute.value.name, 'forbidden')
+  await router.push('/admin/check-in/history')
+  assert.equal(router.currentRoute.value.name, 'forbidden')
   await router.push('/admin')
   assert.equal(router.currentRoute.value.name, 'forbidden')
 })
 
-test('verified admins can access the dashboard and events page', async () => {
+test('authenticated users can access ticket list and detail routes', async () => {
+  auth.token = 'test-token'
+  auth.user = { id: 2, role: 'user' }
+
+  await router.push('/my-tickets')
+  assert.equal(router.currentRoute.value.name, 'my-tickets')
+  assert.equal(router.currentRoute.value.meta.requiresAuth, true)
+
+  await router.push('/my-tickets/4')
+  assert.equal(router.currentRoute.value.name, 'ticket-detail')
+  assert.equal(router.currentRoute.value.meta.requiresAuth, true)
+})
+
+test('verified admins can access the dashboard, events, scanner and check-in history', async () => {
   auth.user = { id: 1, role: 'admin' }
   await router.push('/admin')
   assert.equal(router.currentRoute.value.name, 'admin')
   await router.push('/admin/events')
   assert.equal(router.currentRoute.value.name, 'admin-events')
+  assert.equal(router.currentRoute.value.meta.requiresAdmin, true)
+  await router.push('/admin/check-in')
+  assert.equal(router.currentRoute.value.name, 'admin-check-in')
+  assert.equal(router.currentRoute.value.meta.requiresAdmin, true)
+  await router.push('/admin/check-in/history')
+  assert.equal(router.currentRoute.value.name, 'admin-check-in-history')
   assert.equal(router.currentRoute.value.meta.requiresAdmin, true)
 })

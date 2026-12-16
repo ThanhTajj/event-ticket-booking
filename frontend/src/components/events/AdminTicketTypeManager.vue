@@ -14,6 +14,7 @@ import {
   validateTicketType,
 } from '../../services/adminTicketTypeValidation'
 import { formatStatus, requestError } from '../../services/display'
+import { confirmDialog } from '../../composables/useDialog'
 
 const props = defineProps({ event: { type: Object, required: true } })
 const emit = defineEmits(['busy', 'changed'])
@@ -28,7 +29,6 @@ const errors = ref({})
 const message = ref('')
 const errorMessage = ref('')
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' })
-const dateFormat = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short' })
 const busy = computed(() => loading.value || formBusy.value || actionId.value !== null)
 const minimumQuantity = computed(() => editing.value
   ? editing.value.reserved_quantity + editing.value.sold_quantity
@@ -80,7 +80,7 @@ async function submit() {
   formBusy.value = true
   setBusy(true)
   try {
-    const payload = ticketTypePayload(form, editing.value)
+    const payload = ticketTypePayload(form)
     const saved = editing.value
       ? await updateTicketType(editing.value.id, payload, props.event.id)
       : await createTicketType(props.event.id, payload)
@@ -125,26 +125,31 @@ async function toggleStatus(ticketType) {
 
 async function remove(ticketType) {
   if (busy.value || formOpen.value) return
-  if (!window.confirm(`Bạn có chắc chắn muốn xóa loại vé "${ticketType.name}"?`)) return
-  actionId.value = ticketType.id
-  setBusy(true)
-  message.value = ''
-  errorMessage.value = ''
-  try {
-    await deleteTicketType(ticketType.id)
-    ticketTypes.value = ticketTypes.value.filter((item) => item.id !== ticketType.id)
-    message.value = 'Đã xóa loại vé.'
-    emit('changed')
-  } catch (error) {
-    errorMessage.value = ticketTypeActionError(error) || requestError(error)
-  } finally {
-    actionId.value = null
-    setBusy(false)
-  }
-}
-
-function displayDate(value) {
-  return value ? dateFormat.format(new Date(value)) : 'Theo thời gian bán của sự kiện'
+  return confirmDialog({
+    title: 'Xác nhận xóa loại vé?',
+    message: `Bạn có chắc chắn muốn xóa loại vé "${ticketType.name}"? Thao tác này không thể hoàn tác.`,
+    confirmLabel: 'Xóa loại vé',
+    cancelLabel: 'Giữ loại vé',
+    variant: 'danger',
+    loadingLabel: 'Đang xóa…',
+    onConfirm: async () => {
+      actionId.value = ticketType.id
+      setBusy(true)
+      message.value = ''
+      errorMessage.value = ''
+      try {
+        await deleteTicketType(ticketType.id)
+        ticketTypes.value = ticketTypes.value.filter((item) => item.id !== ticketType.id)
+        message.value = 'Đã xóa loại vé.'
+        emit('changed')
+      } catch (error) {
+        errorMessage.value = ticketTypeActionError(error) || requestError(error)
+      } finally {
+        actionId.value = null
+        setBusy(false)
+      }
+    },
+  })
 }
 
 onMounted(load)
@@ -155,7 +160,7 @@ onMounted(load)
     <div class="section-heading">
       <div>
         <h3 id="ticket-types-title">Loại vé của sự kiện</h3>
-        <p>Quản lý giá, thời gian bán và tồn kho cho sự kiện này.</p>
+        <p>Quản lý giá và tồn kho. Thời gian bán dùng chung của sự kiện.</p>
       </div>
       <button v-if="!formOpen" type="button" :disabled="busy" @click="openForm()">Tạo loại vé</button>
     </div>
@@ -196,20 +201,7 @@ onMounted(load)
             <option value="INACTIVE">Ngừng bán</option>
           </select>
         </div>
-        <div class="auth-field">
-          <label for="ticket-sale-start">Bắt đầu bán</label>
-          <input id="ticket-sale-start" v-model="form.sale_start_at" type="datetime-local" step="0.001"
-            :aria-invalid="Boolean(errors.sale_start_at)">
-          <p v-if="errors.sale_start_at" class="auth-error">{{ errors.sale_start_at }}</p>
-        </div>
-        <div class="auth-field">
-          <label for="ticket-sale-end">Kết thúc bán</label>
-          <input id="ticket-sale-end" v-model="form.sale_end_at" type="datetime-local" step="0.001"
-            :aria-invalid="Boolean(errors.sale_end_at)">
-          <p v-if="errors.sale_end_at" class="auth-error">{{ errors.sale_end_at }}</p>
-        </div>
       </div>
-      <p class="field-hint">Để trống thời gian bán sẽ dùng thời gian mở bán của sự kiện.</p>
       <div class="form-actions">
         <button type="submit" :disabled="formBusy">{{ formBusy ? 'Đang lưu…' : 'Lưu loại vé' }}</button>
         <button type="button" class="button-secondary" :disabled="formBusy" @click="closeForm">Đóng</button>
@@ -238,8 +230,6 @@ onMounted(load)
           <div><dt>Đang được giữ</dt><dd>{{ ticketType.reserved_quantity }}</dd></div>
           <div><dt>Đã bán</dt><dd>{{ ticketType.sold_quantity }}</dd></div>
           <div><dt>Còn khả dụng</dt><dd>{{ ticketType.available_quantity }}</dd></div>
-          <div><dt>Bắt đầu bán</dt><dd>{{ displayDate(ticketType.sale_start_at) }}</dd></div>
-          <div><dt>Kết thúc bán</dt><dd>{{ displayDate(ticketType.sale_end_at) }}</dd></div>
         </dl>
         <p class="field-hint">
           Còn khả dụng = tổng số lượng - đang giữ - đã bán. Số liệu tồn kho được Backend cung cấp.

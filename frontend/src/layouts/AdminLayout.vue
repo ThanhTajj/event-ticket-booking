@@ -2,6 +2,7 @@
 import { provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { alertDialog } from '../composables/useDialog'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -19,7 +20,12 @@ async function logout() {
   loggingOut.value = true
   const revoked = await auth.logout()
   if (!revoked) {
-    window.alert('Bạn đã đăng xuất trên thiết bị này, nhưng máy chủ chưa xác nhận thu hồi mã truy cập. Mã có thể vẫn còn hiệu lực.')
+    await alertDialog({
+      title: 'Đăng xuất chưa được xác nhận',
+      message: 'Bạn đã đăng xuất trên thiết bị này, nhưng máy chủ chưa xác nhận thu hồi mã truy cập. Mã có thể vẫn còn hiệu lực cho đến khi bị thu hồi hoặc hết hạn.',
+      confirmLabel: 'Đã hiểu',
+      variant: 'warning',
+    })
   }
   await router.replace('/')
 }
@@ -44,6 +50,8 @@ async function logout() {
       <nav id="admin-navigation" class="admin-navigation" :class="{ open: menuOpen }" aria-label="Điều hướng quản trị">
         <RouterLink :to="{ name: 'admin' }" exact-active-class="active">Tổng quan</RouterLink>
         <RouterLink :to="{ name: 'admin-events' }" exact-active-class="active">Quản lý sự kiện</RouterLink>
+        <RouterLink :to="{ name: 'admin-check-in' }" exact-active-class="active">Check-in</RouterLink>
+        <RouterLink :to="{ name: 'admin-check-in-history' }" exact-active-class="active">Lịch sử check-in</RouterLink>
         <RouterLink to="/">Quay lại trang chủ</RouterLink>
       </nav>
       <main id="main-content" class="admin-content"><RouterView /></main>

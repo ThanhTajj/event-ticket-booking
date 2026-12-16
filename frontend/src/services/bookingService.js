@@ -77,8 +77,7 @@ function isDetailBooking(booking) {
       isNullableDate(entry.created_at)) &&
     Array.isArray(booking.tickets) && booking.tickets.every((ticket) =>
       isRecord(ticket) && isPositiveInteger(ticket.id) && isPositiveInteger(ticket.booking_item_id) &&
-      (ticket.ticket_code === null || isText(ticket.ticket_code)) && isText(ticket.status) &&
-      isNullableDate(ticket.issued_at))
+      isText(ticket.status) && isNullableDate(ticket.issued_at))
 }
 
 function bookingFrom(response) {

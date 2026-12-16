@@ -65,7 +65,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="bookings" aria-labelledby="bookings-title">
-    <h1 id="bookings-title">Vé đã đặt</h1>
+    <h1 id="bookings-title">Đơn đặt vé</h1>
     <LoadingState v-if="loading" message="Đang tải đơn đặt vé…" />
     <ErrorState v-else-if="errorMessage" title="Không thể tải đơn đặt vé" :message="errorMessage" @retry="load" />
     <EmptyState v-else-if="!bookings.length" title="Bạn chưa có đơn đặt vé nào" description="Các đơn đặt vé của bạn sẽ xuất hiện tại đây." />

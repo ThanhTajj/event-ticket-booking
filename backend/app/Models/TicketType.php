@@ -15,8 +15,6 @@ class TicketType extends Model
         'description',
         'price',
         'total_quantity',
-        'sale_start_at',
-        'sale_end_at',
     ];
 
     protected function casts(): array
@@ -26,8 +24,6 @@ class TicketType extends Model
             'total_quantity' => 'integer',
             'reserved_quantity' => 'integer',
             'sold_quantity' => 'integer',
-            'sale_start_at' => 'datetime',
-            'sale_end_at' => 'datetime',
             'status' => TicketTypeStatus::class,
         ];
     }

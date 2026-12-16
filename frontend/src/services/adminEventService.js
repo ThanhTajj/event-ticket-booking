@@ -12,6 +12,7 @@ function validateEvent(event, expectedId, expectedStatus) {
       !['DRAFT', 'PUBLISHED', 'CANCELLED'].includes(event.status) ||
       !['name', 'slug', 'location'].every((field) => typeof event[field] === 'string') ||
       !['description', 'image_path'].every((field) => event[field] === null || typeof event[field] === 'string') ||
+      (event.image_url !== undefined && event.image_url !== null && typeof event.image_url !== 'string') ||
       !['start_at', 'end_at', 'sale_start_at', 'sale_end_at']
         .every((field) => typeof event[field] === 'string' && Number.isFinite(Date.parse(event[field])))) {
     throw new Error('Phản hồi sự kiện không hợp lệ.')
@@ -45,6 +46,11 @@ export async function createEvent(payload) {
 }
 
 export async function updateEvent(id, payload) {
+  if (payload instanceof FormData) {
+    payload.append('_method', 'PATCH')
+    return returnedEvent(await api.post(`/admin/events/${id}`, payload, { requiresAuth: true }), id)
+  }
+
   return returnedEvent(await api.patch(`/admin/events/${id}`, payload, { requiresAuth: true }), id)
 }
 

@@ -26,8 +26,6 @@ const ticketType = {
   reserved_quantity: 2,
   sold_quantity: 1,
   available_quantity: 7,
-  sale_start_at: null,
-  sale_end_at: null,
   status: 'ACTIVE',
 }
 
@@ -55,7 +53,10 @@ before(async () => {
       load(id) {
         if (!id.endsWith('.vue.component-test.js')) return
         const path = id.slice(0, -'.component-test.js'.length)
-        const source = readFileSync(path, 'utf8')
+        const source = readFileSync(path, 'utf8').replace(
+          "import { confirmDialog } from '../../composables/useDialog'",
+          "const confirmDialog = (options) => Promise.resolve(options.onConfirm?.()).then(() => true)",
+        )
         return compileScript(parse(source, { filename: path }).descriptor, {
           id: 'ticket-manager-component-test', inlineTemplate: true,
         }).content
@@ -73,7 +74,6 @@ before(async () => {
   globalThis.Document = class Document {}
   globalThis.ShadowRoot = class ShadowRoot {}
   globalThis.document = { activeElement: null }
-  globalThis.window = { confirm: () => true }
   renderer = vue.createRenderer({
     createElement: (type) => node(type),
     createText: (text) => node('#text', text),
@@ -103,7 +103,6 @@ before(async () => {
 after(async () => {
   if (vite) await vite.close()
   delete globalThis.document
-  delete globalThis.window
   delete globalThis.Document
   delete globalThis.ShadowRoot
 })
@@ -151,15 +150,13 @@ test('ticket validation prevents quantity below reserved and sold and omits inve
   assert.equal('available_quantity' in payload, false)
 })
 
-test('ticket validation localizes reserved/sold errors and preserves optional dates', () => {
+test('ticket validation localizes reserved/sold errors and omits sale times', () => {
   assert.match(ticketTypeValidationErrors({
     total_quantity: ['The total quantity cannot be less than the reserved and sold quantity.'],
   }).total_quantity, /đã giữ và đã bán/)
-  const payload = ticketTypePayload({
-    ...ticketTypeFormValues(ticketType), sale_start_at: '', sale_end_at: '',
-  }, ticketType)
-  assert.equal(payload.sale_start_at, null)
-  assert.equal(payload.sale_end_at, null)
+  const payload = ticketTypePayload(ticketTypeFormValues(ticketType))
+  assert.equal('sale_start_at' in payload, false)
+  assert.equal('sale_end_at' in payload, false)
 })
 
 test('admin ticket service calls protected CRUD endpoints and trusts validated inventory', async () => {
@@ -254,9 +251,9 @@ test('admin ticket UI loads inventory and creates, edits, toggles and deletes ti
     description: null,
     price: 250000,
     total_quantity: 5,
-    sale_start_at: null,
-    sale_end_at: null,
     status: 'ACTIVE',
   })
+  assert.equal(find(root, (item) => item.props.id === 'ticket-sale-start'), undefined)
+  assert.equal(find(root, (item) => item.props.id === 'ticket-sale-end'), undefined)
   app.unmount()
 })

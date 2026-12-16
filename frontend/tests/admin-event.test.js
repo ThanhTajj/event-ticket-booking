@@ -1,25 +1,56 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { createServer } from 'vite'
-import { eventFormValues, eventPayload, eventValidationErrors, validateEvent } from '../src/services/adminEventValidation.js'
+import { eventFormData, eventFormValues, eventPayload, eventValidationErrors, validateEvent } from '../src/services/adminEventValidation.js'
 
 const form = {
-  name: ' Sự kiện ', slug: 'su-kien', description: '', location: 'Hà Nội', image_path: '',
+  name: ' Sự kiện ', slug: 'su-kien', description: '', location: 'Hà Nội',
   start_at: '2027-01-02T10:00', end_at: '2027-01-02T12:00',
   sale_start_at: '2027-01-01T10:00', sale_end_at: '2027-01-01T12:00',
 }
 
-test('validates required fields, ordering and relative image paths', () => {
+test('validates required fields, ordering and image files', () => {
   assert.deepEqual(validateEvent(form), {})
   const errors = validateEvent({
     ...form, name: ' ', end_at: form.start_at, sale_end_at: form.sale_start_at,
-    image_path: ' /absolute/path ',
-  })
+  }, { type: 'text/plain', size: 100 })
   assert.ok(errors.name)
   assert.ok(errors.end_at)
   assert.ok(errors.sale_end_at)
-  assert.ok(errors.image_path)
+  assert.match(errors.image, /JPG/)
   assert.ok(validateEvent({ ...form, start_at: 'invalid' }).start_at)
+  assert.match(validateEvent(form, { type: 'image/png', size: 5 * 1024 * 1024 + 1 }).image, /5 MB/)
+})
+
+test('sale end must not follow event start while equality is allowed', () => {
+  assert.deepEqual(validateEvent({
+    ...form,
+    start_at: '2027-01-02T10:00',
+    sale_end_at: '2027-01-02T09:59',
+  }), {})
+  assert.deepEqual(validateEvent({
+    ...form,
+    start_at: '2027-01-02T10:00',
+    sale_end_at: '2027-01-02T10:00',
+  }), {})
+  assert.match(validateEvent({
+    ...form,
+    start_at: '2027-01-02T10:00',
+    sale_end_at: '2027-01-02T10:01',
+  }).sale_end_at, /trước hoặc bằng/)
+})
+
+test('sale end and event start are compared by instant across timezones', () => {
+  assert.deepEqual(validateEvent({
+    ...form,
+    start_at: '2027-01-02T10:00:00+07:00',
+    sale_end_at: '2027-01-02T03:00:00Z',
+  }), {})
+  assert.match(validateEvent({
+    ...form,
+    start_at: '2027-01-02T10:00:00+07:00',
+    sale_end_at: '2027-01-02T03:00:01Z',
+  }).sale_end_at, /trước hoặc bằng/)
 })
 
 test('creation payload includes only allowed fields and converts local time to UTC', () => {
@@ -39,6 +70,18 @@ test('backend validation errors are localized', () => {
     slug: 'Slug này đã được sử dụng.',
     location: 'Thông tin này không hợp lệ. Vui lòng kiểm tra lại.',
   })
+  assert.equal(eventValidationErrors({
+    sale_end_at: ['Thời gian kết thúc bán phải trước hoặc bằng thời gian bắt đầu sự kiện.'],
+  }).sale_end_at, 'Thời gian kết thúc bán phải trước hoặc bằng thời gian bắt đầu sự kiện.')
+})
+
+test('event form data contains multipart fields and the selected image', () => {
+  const image = new File(['image'], 'banner.png', { type: 'image/png' })
+  const payload = eventFormData(form, null, image, false)
+  assert.equal(payload.get('name'), 'Sự kiện')
+  assert.equal(payload.get('image'), image)
+  assert.equal(payload.has('remove_image'), false)
+  assert.equal(payload.has('image_path'), false)
 })
 
 let vite
@@ -150,6 +193,21 @@ test('update, publish and cancel call the protected endpoints and return updated
     ['post', '/admin/events/8/publish', true],
     ['post', '/admin/events/8/cancel', true],
   ])
+})
+
+test('multipart update uses method spoofing and preserves the image when none is selected', async () => {
+  let request
+  api.defaults.adapter = async (config) => {
+    request = config
+    return { data: { data: { event: draft } }, status: 200, config, headers: {} }
+  }
+  const payload = eventFormData(form, draft)
+  await updateEvent(8, payload)
+  assert.equal(request.method, 'post')
+  assert.equal(request.url, '/admin/events/8')
+  assert.equal(request.data.get('_method'), 'PATCH')
+  assert.equal(request.data.has('image'), false)
+  assert.equal(request.data.has('remove_image'), false)
 })
 
 test('mutation rejects wrong event or status and localizes booking conflicts', async () => {

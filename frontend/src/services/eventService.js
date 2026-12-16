@@ -32,9 +32,10 @@ export async function fetchEvent(slug, signal) {
   return event
 }
 
-// image_path is a relative storage path and the backend does not publish /storage yet,
-// so images are only requested when VITE_EVENT_IMAGE_BASE_URL is configured.
-export function resolveEventImageUrl(imagePath) {
+export function resolveEventImageUrl(imagePath, imageUrl = null) {
+  if (imageUrl) return imageUrl
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(imagePath || '')) return imagePath
+
   const base = import.meta.env.VITE_EVENT_IMAGE_BASE_URL
 
   if (!imagePath || !base) return null

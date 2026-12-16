@@ -244,6 +244,33 @@ button:hover,
   border-color: rgba(79, 70, 229, 0.25);
 }
 
+.button-danger {
+  border-color: var(--color-danger);
+  color: #ffffff;
+  background: var(--color-danger);
+}
+
+.button-danger:hover {
+  border-color: #b91c1c;
+  background: #b91c1c;
+}
+
+.button-warning {
+  border-color: #b45309;
+  color: #ffffff;
+  background: #b45309;
+}
+
+.button-warning:hover {
+  border-color: #92400e;
+  background: #92400e;
+}
+
+.button-default {
+  color: #ffffff;
+  background: var(--color-primary);
+}
+
 button:focus-visible,
 .button:focus-visible,
 input:focus-visible,

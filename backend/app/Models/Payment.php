@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\PaymentStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -16,8 +17,12 @@ class Payment extends Model
     {
         return [
             'amount' => 'decimal:2',
+            'status' => PaymentStatus::class,
             'successful_booking_id' => 'integer',
+            'expires_at' => 'datetime',
             'paid_at' => 'datetime',
+            'provider_transaction_date' => 'datetime',
+            'provider_payload' => 'array',
         ];
     }
 

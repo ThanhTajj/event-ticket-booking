@@ -18,11 +18,7 @@ function validateTicketType(ticketType, expectedEventId, expectedId) {
       ticketType.available_quantity !== (
         ticketType.total_quantity - ticketType.reserved_quantity - ticketType.sold_quantity
       ) ||
-      !['ACTIVE', 'INACTIVE'].includes(ticketType.status) ||
-      !['sale_start_at', 'sale_end_at'].every((field) => (
-        ticketType[field] === null ||
-        (typeof ticketType[field] === 'string' && Number.isFinite(Date.parse(ticketType[field])))
-      ))) {
+      !['ACTIVE', 'INACTIVE'].includes(ticketType.status)) {
     throw new Error('Phản hồi loại vé không hợp lệ.')
   }
   return ticketType

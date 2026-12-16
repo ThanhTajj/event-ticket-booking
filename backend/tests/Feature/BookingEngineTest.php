@@ -133,6 +133,35 @@ class BookingEngineTest extends TestCase
             ->assertJsonPath('code', 'EVENT_NOT_ON_SALE');
     }
 
+    public function test_booking_cannot_be_created_when_event_end_time_is_reached(): void
+    {
+        $now = Carbon::parse('2027-01-01 12:00:00', 'UTC');
+        $this->travelTo($now);
+        $user = $this->createUser();
+        $event = $this->createEvent('PUBLISHED', [
+            'start_at' => $now->copy()->subHour(),
+            'end_at' => $now,
+            'sale_start_at' => $now->copy()->subHour(),
+            'sale_end_at' => $now->copy()->addHour(),
+        ]);
+        $ticketType = $this->createTicketType($event);
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('Idempotency-Key', 'ended-event-'.$this->runIdentifier)
+            ->postJson('/api/v1/bookings', [
+                'event_id' => $event->id,
+                'items' => [['ticket_type_id' => $ticketType->id, 'quantity' => 1]],
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'EVENT_NOT_ON_SALE');
+
+        $this->assertDatabaseMissing('bookings', [
+            'user_id' => $user->id,
+            'event_id' => $event->id,
+        ]);
+        $this->assertSame(0, $ticketType->fresh()->reserved_quantity);
+    }
+
     public function test_ticket_type_must_be_active(): void
     {
         $user = $this->createUser();
@@ -142,41 +171,38 @@ class BookingEngineTest extends TestCase
         $this->assertBookingConflict($user, $event, $ticketType, 'TICKET_TYPE_UNAVAILABLE');
     }
 
-    public function test_ticket_type_outside_sale_window_is_rejected(): void
+    public function test_booking_before_event_sale_window_is_rejected(): void
     {
         $user = $this->createUser();
-        $event = $this->createEvent('PUBLISHED');
-        $ticketType = $this->createTicketType($event, [
+        $event = $this->createEvent('PUBLISHED', [
             'sale_start_at' => now()->addHour(),
             'sale_end_at' => now()->addHours(2),
+        ]);
+        $ticketType = $this->createTicketType($event, [
+            'sale_start_at' => now()->subHour(),
+            'sale_end_at' => now()->addHours(3),
         ]);
 
         $this->assertBookingConflict($user, $event, $ticketType, 'TICKET_TYPE_UNAVAILABLE');
     }
 
-    public function test_ticket_type_inherits_event_window_when_values_are_null(): void
+    public function test_booking_after_event_sale_window_is_rejected(): void
     {
         $this->travelTo(Carbon::parse('2027-01-01 12:00:00', 'UTC'));
         $user = $this->createUser();
         $event = $this->createEvent('PUBLISHED', [
-            'sale_start_at' => now()->subHour(),
-            'sale_end_at' => now()->addHour(),
+            'sale_start_at' => now()->subHours(2),
+            'sale_end_at' => now()->subHour(),
         ]);
         $ticketType = $this->createTicketType($event, [
-            'sale_start_at' => null,
-            'sale_end_at' => null,
+            'sale_start_at' => now()->subHours(2),
+            'sale_end_at' => now()->addHour(),
         ]);
 
-        $this->actingAs($user, 'sanctum')
-            ->withHeader('Idempotency-Key', 'inherited-window-'.$this->runIdentifier)
-            ->postJson('/api/v1/bookings', [
-                'event_id' => $event->id,
-                'items' => [['ticket_type_id' => $ticketType->id, 'quantity' => 1]],
-            ])
-            ->assertCreated();
+        $this->assertBookingConflict($user, $event, $ticketType, 'TICKET_TYPE_UNAVAILABLE');
     }
 
-    public function test_ticket_type_private_sale_window_is_prioritized(): void
+    public function test_legacy_ticket_type_sale_window_cannot_restrict_an_event_window(): void
     {
         $this->travelTo(Carbon::parse('2027-01-01 12:00:00', 'UTC'));
         $user = $this->createUser();
@@ -189,10 +215,16 @@ class BookingEngineTest extends TestCase
             'sale_end_at' => now()->addHours(2),
         ]);
 
-        $this->assertBookingConflict($user, $event, $ticketType, 'TICKET_TYPE_UNAVAILABLE');
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('Idempotency-Key', 'legacy-window-'.$this->runIdentifier)
+            ->postJson('/api/v1/bookings', [
+                'event_id' => $event->id,
+                'items' => [['ticket_type_id' => $ticketType->id, 'quantity' => 1]],
+            ])
+            ->assertCreated();
     }
 
-    public function test_booking_and_public_visibility_use_the_same_effective_sale_windows(): void
+    public function test_booking_and_public_visibility_use_only_the_event_sale_window(): void
     {
         $now = Carbon::parse('2027-01-01 12:00:00', 'UTC');
         $this->travelTo($now);
@@ -203,21 +235,13 @@ class BookingEngineTest extends TestCase
         $futureEnd = $now->copy()->addHours(2);
 
         $cases = [
-            'both inherited, open' => [$pastStart, $futureEnd, null, null, true],
-            'both inherited, before start' => [$futureStart, $futureEnd, null, null, false],
-            'both inherited, after end' => [$pastStart, $pastEnd, null, null, false],
-            'inherited start, before start' => [$futureStart, $futureEnd, null, $futureEnd, false],
-            'inherited start, explicit end overrides' => [$pastStart, $pastEnd, null, $futureEnd, true],
-            'inherited end, after end' => [$pastStart, $pastEnd, $pastStart, null, false],
-            'explicit start overrides, inherited end' => [$futureStart, $futureEnd, $pastStart, null, true],
-            'both explicit, event not started' => [$futureStart, $futureEnd, $pastStart, $futureEnd, true],
-            'both explicit, event ended' => [$pastStart, $pastEnd, $pastStart, $futureEnd, true],
-            'explicit start not reached' => [$pastStart, $futureEnd, $futureStart, $futureEnd, false],
-            'explicit end passed' => [$pastStart, $futureEnd, $pastStart, $pastEnd, false],
-            'inherited start boundary' => [$now, $futureEnd, null, null, true],
-            'inherited end boundary' => [$pastStart, $now, null, null, true],
-            'explicit start boundary' => [$futureStart, $futureEnd, $now, $futureEnd, true],
-            'explicit end boundary' => [$pastStart, $pastEnd, $pastStart, $now, true],
+            'open event, empty legacy window' => [$pastStart, $futureEnd, null, null, true],
+            'open event, restrictive legacy start' => [$pastStart, $futureEnd, $futureStart, $futureEnd, true],
+            'open event, expired legacy end' => [$pastStart, $futureEnd, $pastStart, $pastEnd, true],
+            'event before start, permissive legacy window' => [$futureStart, $futureEnd, $pastStart, $futureEnd, false],
+            'event after end, permissive legacy window' => [$pastStart, $pastEnd, $pastStart, $futureEnd, false],
+            'event start boundary' => [$now, $futureEnd, $futureStart, $futureEnd, true],
+            'event end boundary' => [$pastStart, $now, $pastStart, $pastEnd, true],
         ];
 
         foreach ($cases as $label => [$eventStart, $eventEnd, $ticketStart, $ticketEnd, $eligible]) {

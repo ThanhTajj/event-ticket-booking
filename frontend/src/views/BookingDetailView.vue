@@ -1,13 +1,16 @@
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { bookingError, canCancelBookingStatus, fetchBooking, formatBookingDate } from '../services/bookingService'
 import { formatStatus, formatStatusReason } from '../services/display'
 import { useBookingStore } from '../stores/booking'
+import { confirmedTickets } from '../services/ticketQr'
+import { confirmDialog } from '../composables/useDialog'
 import LoadingState from '../components/common/LoadingState.vue'
 import ErrorState from '../components/common/ErrorState.vue'
 import EmptyState from '../components/common/EmptyState.vue'
+import TicketCard from '../components/tickets/TicketCard.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -19,6 +22,7 @@ const cancelError = ref('')
 const notFound = ref(false)
 let controller
 let generation = 0
+const issuedTickets = computed(() => confirmedTickets(booking.value))
 
 async function load() {
   controller?.abort()
@@ -43,18 +47,27 @@ async function load() {
 async function cancel() {
   if (!booking.value || !canCancelBookingStatus(booking.value.status) ||
       bookingStore.isCancelling(booking.value.code)) return
-  if (!window.confirm('Bạn muốn hủy đơn đặt vé này?')) return
-  const currentGeneration = generation
-  const code = booking.value.code
-  cancelError.value = ''
-  try {
-    const result = await bookingStore.cancel(code)
-    if (generation === currentGeneration && result) booking.value = result
-  } catch (error) {
-    if (generation !== currentGeneration) return
-    cancelError.value = bookingError(error)
-    if (error.apiCode === 'BOOKING_NOT_CANCELLABLE' || !error.apiStatus || error.apiStatus >= 500) await load()
-  }
+  return confirmDialog({
+    title: 'Xác nhận hủy đơn đặt vé?',
+    message: 'Bạn có chắc chắn muốn hủy đơn đặt vé này? Vé đang giữ sẽ được hoàn lại và thao tác không thể hoàn tác.',
+    confirmLabel: 'Xác nhận hủy',
+    cancelLabel: 'Giữ đơn đặt vé',
+    variant: 'danger',
+    loadingLabel: 'Đang hủy…',
+    onConfirm: async () => {
+      const currentGeneration = generation
+      const code = booking.value.code
+      cancelError.value = ''
+      try {
+        const result = await bookingStore.cancel(code)
+        if (generation === currentGeneration && result) booking.value = result
+      } catch (error) {
+        if (generation !== currentGeneration) return
+        cancelError.value = bookingError(error)
+        if (error.apiCode === 'BOOKING_NOT_CANCELLABLE' || !error.apiStatus || error.apiStatus >= 500) await load()
+      }
+    },
+  })
 }
 
 watch(() => [route.params.id, auth.user?.id], ([id, userId]) => {
@@ -72,7 +85,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="detail" aria-label="Chi tiết đơn đặt vé">
-    <RouterLink :to="{ name: 'my-bookings' }">← Vé đã đặt</RouterLink>
+    <RouterLink :to="{ name: 'my-bookings' }">← Đơn đặt vé</RouterLink>
     <LoadingState v-if="loading" message="Đang tải đơn đặt vé…" />
     <EmptyState v-else-if="notFound" title="Không tìm thấy đơn đặt vé" description="Đơn đặt vé không tồn tại hoặc không còn khả dụng." />
     <ErrorState v-else-if="errorMessage" title="Không thể tải đơn đặt vé" :message="errorMessage" @retry="load" />
@@ -97,11 +110,20 @@ onBeforeUnmount(() => {
         <h2>Lịch sử trạng thái</h2>
         <ul><li v-for="(entry, index) in booking.status_history" :key="index">{{ entry.from_status ? formatStatus(entry.from_status) : 'Đã tạo' }} → {{ formatStatus(entry.to_status) }} — {{ formatBookingDate(entry.created_at) }} <span v-if="entry.reason">({{ formatStatusReason(entry.reason) }})</span></li></ul>
       </template>
-      <template v-if="booking.tickets?.length">
-        <h2>Vé</h2>
-        <ul><li v-for="ticket in booking.tickets" :key="ticket.id">Vé {{ ticket.id }} — {{ formatStatus(ticket.status) }} — {{ formatBookingDate(ticket.issued_at) }}<span v-if="booking.status === 'CONFIRMED'"> — {{ ticket.ticket_code }}</span></li></ul>
-      </template>
+      <section v-if="issuedTickets.length" class="issued-tickets" aria-labelledby="issued-tickets-title">
+        <h2 id="issued-tickets-title">Vé đã phát hành</h2>
+        <div class="ticket-list">
+          <TicketCard v-for="ticket in issuedTickets" :key="ticket.id" :ticket="ticket" />
+        </div>
+      </section>
       <p v-if="cancelError" class="error" role="alert">{{ cancelError }}</p>
+      <RouterLink
+        v-if="booking.status === 'PENDING_PAYMENT'"
+        class="button"
+        :to="{ name: 'checkout', params: { id: booking.code } }"
+      >
+        Tiếp tục thanh toán
+      </RouterLink>
       <button v-if="canCancelBookingStatus(booking.status)" type="button" :disabled="bookingStore.isCancelling(booking.code)" @click="cancel">{{ bookingStore.isCancelling(booking.code) ? 'Đang hủy…' : 'Hủy đặt vé' }}</button>
     </article>
   </section>
@@ -113,6 +135,8 @@ onBeforeUnmount(() => {
 .card { display: grid; gap: var(--space-3); padding: var(--space-6); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); overflow-wrap: anywhere; }
 .card h2 { margin-top: var(--space-3); }
 .card button { justify-self: start; }
+.issued-tickets { display: grid; gap: var(--space-3); }
+.ticket-list { display: grid; gap: var(--space-4); }
 .error { color: var(--color-danger); }
 .expired-notice { color: var(--color-text-muted); font-weight: 700; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }

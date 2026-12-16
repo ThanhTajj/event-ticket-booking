@@ -9,19 +9,22 @@ const currentYear = computed(() => new Date().getFullYear())
     <div class="footer-inner">
       <div class="footer-brand">
         <RouterLink class="brand" to="/" aria-label="Trang chủ Event Booking">
-          <span class="brand-mark" aria-hidden="true">EB</span>
           <span>Event Booking</span>
         </RouterLink>
         <p>
           Khám phá sự kiện và quản lý vé đã đặt trên cùng một nền tảng.
         </p>
       </div>
-
-      <nav class="footer-navigation" aria-label="Điều hướng chân trang">
-        <RouterLink to="/">Trang chủ</RouterLink>
-        <RouterLink to="/events">Sự kiện</RouterLink>
-        <RouterLink to="/my-bookings">Vé đã đặt</RouterLink>
-      </nav>
+      <div>
+        <span style="font-weight: 800;">Điều khoản sử dụng và chính sách bảo mật</span>
+        <p style="margin-top: var(--space-3); color: #94a3b8;">Điều khoản sử dụng cho khách hàng</p>
+        <p style="color: #94a3b8;">Điều khoản sử dụng cho ban tổ chức</p>
+      </div>
+      <div>
+        <span style="font-weight: 800;">Liên hệ</span>
+        <div style="margin-top: var(--space-3); color: #94a3b8;">1900.1234</div>
+        <div style="color: #94a3b8;">support@eventbooking.com</div>
+      </div>
     </div>
 
     <div class="footer-bottom">

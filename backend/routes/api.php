@@ -2,8 +2,13 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BookingController;
+use App\Http\Controllers\Api\V1\CheckInController;
 use App\Http\Controllers\Api\V1\EventController;
+use App\Http\Controllers\Api\V1\PaymentController;
+use App\Http\Controllers\Api\V1\SepayWebhookController;
+use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketTypeController;
+use App\Http\Middleware\AuthenticateSepayWebhook;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -12,6 +17,8 @@ Route::prefix('v1')->group(function () {
 
     Route::get('/events', [EventController::class, 'index']);
     Route::get('/events/{event:slug}', [EventController::class, 'show']);
+    Route::post('/webhooks/sepay', SepayWebhookController::class)
+        ->middleware(AuthenticateSepayWebhook::class);
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::post('/auth/logout', [AuthController::class, 'logout']);
@@ -20,8 +27,16 @@ Route::prefix('v1')->group(function () {
         Route::get('/bookings/{booking}', [BookingController::class, 'show']);
         Route::post('/bookings', [BookingController::class, 'store']);
         Route::post('/bookings/{booking}/cancel', [BookingController::class, 'cancel']);
+        Route::post('/bookings/{booking}/payment', [PaymentController::class, 'store']);
+        Route::get('/bookings/{booking}/payment', [PaymentController::class, 'bookingPayment']);
+        Route::get('/payments/{payment}', [PaymentController::class, 'show']);
+        Route::get('/tickets', [TicketController::class, 'index']);
+        Route::get('/tickets/{ticket}', [TicketController::class, 'show']);
 
         Route::middleware('admin')->prefix('admin')->group(function () {
+            Route::post('/check-ins/lookup', [CheckInController::class, 'lookup']);
+            Route::post('/check-ins', [CheckInController::class, 'store']);
+            Route::get('/check-ins', [CheckInController::class, 'index']);
             Route::get('/events', [EventController::class, 'adminIndex']);
             Route::get('/events/{event}', [EventController::class, 'adminShow']);
             Route::post('/events', [EventController::class, 'store']);

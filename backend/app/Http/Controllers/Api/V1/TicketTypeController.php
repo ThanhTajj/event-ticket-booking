@@ -9,7 +9,6 @@ use App\Http\Resources\TicketTypeResource;
 use App\Models\Event;
 use App\Models\TicketType;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -38,8 +37,6 @@ class TicketTypeController extends Controller
 
         $ticketType = DB::transaction(function () use ($event, $validated, $status): TicketType {
             $lockedEvent = Event::query()->lockForUpdate()->findOrFail($event->id);
-            $this->validateSaleWindow($validated['sale_start_at'] ?? null, $validated['sale_end_at'] ?? null);
-
             $ticketType = $lockedEvent->ticketTypes()->create($validated);
             if ($status !== null) {
                 $ticketType->status = $status;
@@ -75,14 +72,6 @@ class TicketTypeController extends Controller
                     ],
                 ]);
             }
-
-            $saleStartAt = array_key_exists('sale_start_at', $validated)
-                ? $validated['sale_start_at']
-                : $ticketType->sale_start_at;
-            $saleEndAt = array_key_exists('sale_end_at', $validated)
-                ? $validated['sale_end_at']
-                : $ticketType->sale_end_at;
-            $this->validateSaleWindow($saleStartAt, $saleEndAt);
 
             $ticketType->fill($validated)->save();
             if ($status !== null) {
@@ -133,16 +122,4 @@ class TicketTypeController extends Controller
         ]);
     }
 
-    private function validateSaleWindow(mixed $saleStartAt, mixed $saleEndAt): void
-    {
-        if (
-            $saleStartAt !== null
-            && $saleEndAt !== null
-            && Carbon::parse($saleEndAt)->lessThanOrEqualTo(Carbon::parse($saleStartAt))
-        ) {
-            throw ValidationException::withMessages([
-                'sale_end_at' => ['The sale end at must be after the sale start at.'],
-            ]);
-        }
-    }
 }

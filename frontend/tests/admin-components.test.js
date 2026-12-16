@@ -8,6 +8,7 @@ import * as vue from 'vue'
 import { matchedRouteKey } from 'vue-router'
 
 let vite, api, Form, View, renderer
+const objectUrls = []
 
 const draft = {
   id: 8, name: 'Sự kiện', slug: 'su-kien', description: null, location: 'Hà Nội', image_path: null,
@@ -41,6 +42,10 @@ before(async () => {
         const path = id.slice(0, -'.component-test.js'.length)
         const source = readFileSync(path, 'utf8')
           .replace(
+            "import { confirmDialog } from '../composables/useDialog'",
+            "const confirmDialog = (options) => Promise.resolve(options.onConfirm?.()).then(() => true)",
+          )
+          .replace(
             "from '../components/events/AdminEventForm.vue'",
             "from '../components/events/AdminEventForm.vue.component-test.js'",
           )
@@ -60,7 +65,12 @@ before(async () => {
   globalThis.Document = class Document {}
   globalThis.ShadowRoot = class ShadowRoot {}
   globalThis.document = { activeElement: null }
-  globalThis.window = { confirm: () => true }
+  URL.createObjectURL = () => {
+    const url = `blob:test-${objectUrls.length + 1}`
+    objectUrls.push(url)
+    return url
+  }
+  URL.revokeObjectURL = () => {}
   renderer = vue.createRenderer({
     createElement: (type) => node(type),
     createText: (text) => node('#text', text),
@@ -93,7 +103,6 @@ before(async () => {
 after(async () => {
   if (vite) await vite.close()
   delete globalThis.document
-  delete globalThis.window
   delete globalThis.Document
   delete globalThis.ShadowRoot
 })
@@ -196,10 +205,55 @@ test('edit submits updated fields to the API', async () => {
   const { root, app } = mount(Form, { event: draft, onSaved: (event) => { saved = event } })
   fill(root, 'name', 'Tên mới')
   await submit(root)
-  assert.equal(request.method, 'patch')
+  assert.equal(request.method, 'post')
   assert.equal(request.url, '/admin/events/8')
-  assert.equal(JSON.parse(request.data).name, 'Tên mới')
+  assert.equal(request.data.get('name'), 'Tên mới')
+  assert.equal(request.data.get('_method'), 'PATCH')
+  assert.equal(request.data.has('image'), false)
   assert.equal(saved.name, 'Tên mới')
+  app.unmount()
+})
+
+test('image picker previews, replaces and clears selected images', async () => {
+  const { root, app } = mount(Form)
+  const input = find(root, (item) => item.props.id === 'event-image')
+  const first = { name: 'poster.png', type: 'image/png', size: 1536 }
+  input.props.onChange({ target: { files: [first], value: '' } })
+  await vue.nextTick()
+  assert.match(text(root), /poster\.png/)
+  assert.match(text(root), /1\.5 KB/)
+  assert.match(find(root, (item) => item.tagName === 'IMG').props.src, /blob:test/)
+
+  const second = { name: 'poster-2.webp', type: 'image/webp', size: 2048 }
+  input.props.onChange({ target: { files: [second], value: '' } })
+  await vue.nextTick()
+  assert.doesNotMatch(text(root), /poster\.png 1\.5 KB/)
+  assert.match(text(root), /poster-2\.webp/)
+
+  await button(root, 'Xóa ảnh đã chọn').props.onClick()
+  await vue.nextTick()
+  assert.doesNotMatch(text(root), /poster-2\.webp/)
+  assert.equal(find(root, (item) => item.tagName === 'IMG'), undefined)
+  app.unmount()
+})
+
+test('image picker localizes invalid files and submits current-image removal', async () => {
+  let request
+  api.defaults.adapter = async (config) => {
+    request = config
+    return response(config, { ...draft, image_path: null, image_url: null })
+  }
+  const event = { ...draft, image_path: 'events/uploads/existing.png', image_url: 'http://localhost/storage/events/uploads/existing.png' }
+  const { root, app } = mount(Form, { event })
+  const input = find(root, (item) => item.props.id === 'event-image')
+  input.props.onChange({ target: { files: [{ name: 'poster.gif', type: 'image/gif', size: 100 }], value: 'poster.gif' } })
+  await vue.nextTick()
+  assert.match(text(root), /Chỉ chấp nhận ảnh JPG/)
+  await button(root, 'Xóa ảnh hiện tại').props.onClick()
+  await vue.nextTick()
+  await submit(root)
+  assert.equal(request.data.get('remove_image'), '1')
+  assert.equal(request.data.has('image'), false)
   app.unmount()
 })
 

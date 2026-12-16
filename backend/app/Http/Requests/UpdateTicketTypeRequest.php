@@ -26,8 +26,19 @@ class UpdateTicketTypeRequest extends FormRequest
             'sold_quantity' => ['prohibited'],
             'available_quantity' => ['prohibited'],
             'status' => ['sometimes', Rule::enum(TicketTypeStatus::class)],
-            'sale_start_at' => ['sometimes', 'nullable', 'date'],
-            'sale_end_at' => ['sometimes', 'nullable', 'date'],
+            'sale_start_at' => ['prohibited'],
+            'sale_end_at' => ['prohibited'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'sale_start_at.prohibited' => 'Thời gian bán được cấu hình tại sự kiện.',
+            'sale_end_at.prohibited' => 'Thời gian bán được cấu hình tại sự kiện.',
         ];
     }
 }

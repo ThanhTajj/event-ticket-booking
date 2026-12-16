@@ -87,7 +87,9 @@ class TicketTypeManagementTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.ticket_type.event_id', $event->id)
             ->assertJsonPath('data.ticket_type.status', 'ACTIVE')
-            ->assertJsonPath('data.ticket_type.available_quantity', 10);
+            ->assertJsonPath('data.ticket_type.available_quantity', 10)
+            ->assertJsonMissingPath('data.ticket_type.sale_start_at')
+            ->assertJsonMissingPath('data.ticket_type.sale_end_at');
 
         $this->assertDatabaseHas('ticket_types', [
             'event_id' => $event->id,
@@ -248,14 +250,11 @@ class TicketTypeManagementTest extends TestCase
             ->assertJsonPath('data.ticket_type.available_quantity', 0);
     }
 
-    public function test_invalid_sale_window_is_rejected_on_create_and_update(): void
+    public function test_ticket_type_sale_times_are_prohibited_on_create_and_update(): void
     {
         $admin = $this->createAdmin();
         $event = $this->createEvent('DRAFT');
-        $ticketType = $this->createTicketType($event, [
-            'sale_start_at' => '2027-01-02 10:00:00',
-            'sale_end_at' => '2027-01-03 10:00:00',
-        ]);
+        $ticketType = $this->createTicketType($event);
 
         $this->actingAs($admin, 'sanctum')
             ->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput([
@@ -263,13 +262,23 @@ class TicketTypeManagementTest extends TestCase
                 'sale_end_at' => '2027-01-02 10:00:00',
             ]))
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['sale_end_at']);
+            ->assertJsonValidationErrors(['sale_start_at', 'sale_end_at'])
+            ->assertJsonPath(
+                'errors.sale_start_at.0',
+                'Thời gian bán được cấu hình tại sự kiện.'
+            );
 
         $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", [
             'sale_start_at' => '2027-01-04 10:00:00',
         ])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['sale_end_at']);
+            ->assertJsonValidationErrors(['sale_start_at']);
+
+        $this->assertDatabaseHas('ticket_types', [
+            'id' => $ticketType->id,
+            'sale_start_at' => null,
+            'sale_end_at' => null,
+        ]);
     }
 
     public function test_admin_can_delete_ticket_type_without_booking_history(): void
@@ -328,6 +337,8 @@ class TicketTypeManagementTest extends TestCase
             'Sale start boundary',
             'Sale end boundary',
             'Inherited sale window',
+            'Not started',
+            'Sale ended',
         ];
 
         $this->createTicketType($event, [
@@ -373,11 +384,11 @@ class TicketTypeManagementTest extends TestCase
         $actualNames = array_column($response->json('data.event.ticket_types'), 'name');
         $this->assertSame($expectedNames, $actualNames);
         $response->assertJsonPath('data.event.ticket_types.2.available_quantity', 1)
-            ->assertJsonPath('data.event.ticket_types.2.sale_start_at', null)
-            ->assertJsonPath('data.event.ticket_types.2.sale_end_at', null);
+            ->assertJsonMissingPath('data.event.ticket_types.2.sale_start_at')
+            ->assertJsonMissingPath('data.event.ticket_types.2.sale_end_at');
     }
 
-    public function test_public_event_detail_inherits_each_missing_sale_bound_and_honors_explicit_overrides(): void
+    public function test_public_event_detail_ignores_legacy_ticket_type_sale_overrides(): void
     {
         $this->travelTo(Carbon::parse('2027-01-01 12:00:00', 'UTC'));
 
@@ -399,7 +410,7 @@ class TicketTypeManagementTest extends TestCase
 
         $futureResponse = $this->getJson("/api/v1/events/{$futureEvent->slug}")->assertOk();
         $this->assertSame(
-            ['Explicit start overrides event', 'Both explicit override event'],
+            [],
             array_column($futureResponse->json('data.event.ticket_types'), 'name')
         );
 
@@ -425,7 +436,7 @@ class TicketTypeManagementTest extends TestCase
 
         $pastResponse = $this->getJson("/api/v1/events/{$pastEvent->slug}")->assertOk();
         $this->assertSame(
-            ['Explicit end overrides event', 'Both explicit override event'],
+            [],
             array_column($pastResponse->json('data.event.ticket_types'), 'name')
         );
     }
@@ -449,12 +460,12 @@ class TicketTypeManagementTest extends TestCase
         ]);
 
         foreach ([
-            [$start->copy()->subSecond(), 1],
-            [$start->copy()->subMicrosecond(), 1],
+            [$start->copy()->subSecond(), 0],
+            [$start->copy()->subMicrosecond(), 0],
             [$start, 4],
             [$start->copy()->addHour(), 4],
-            [$start->copy()->addHour()->addMicrosecond(), 1],
-            [$start->copy()->addHour()->addSecond(), 1],
+            [$start->copy()->addHour()->addMicrosecond(), 0],
+            [$start->copy()->addHour()->addSecond(), 0],
         ] as [$time, $expectedCount]) {
             $this->travelTo($time);
             $this->getJson("/api/v1/events/{$event->slug}")

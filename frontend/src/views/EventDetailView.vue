@@ -45,7 +45,7 @@ function formatPrice(cents) {
 }
 
 const imageUrl = computed(() => {
-  const path = resolveEventImageUrl(event.value?.image_path)
+  const path = resolveEventImageUrl(event.value?.image_path, event.value?.image_url)
   if (!path) return null
   try {
     const url = new URL(path, window.location.origin)
@@ -159,7 +159,7 @@ async function continueSelection() {
     const booking = await bookingStore.submit(
       event.value.id, items, auth.user.id, route.params.slug, snapshot,
     )
-    if (booking) await router.push({ name: 'booking-detail', params: { id: booking.code } })
+    if (booking) await router.push({ name: 'checkout', params: { id: booking.code } })
   } catch (error) {
     bookingErrorMessage.value = bookingError(error)
     if (error.apiStatus === 401) {
@@ -187,13 +187,13 @@ onBeforeUnmount(() => controller?.abort())
 
 <template>
   <section class="detail-page" aria-label="Chi tiết sự kiện">
-    <RouterLink class="back-link" :to="{ name: 'events' }">← Quay lại danh sách sự kiện</RouterLink>
+    <RouterLink class="back-link" :to="{ name: 'home' }">← Quay lại danh sách sự kiện</RouterLink>
 
     <LoadingState v-if="loading" />
     <EmptyState
       v-else-if="notFound"
-      title="Không tìm thấy sự kiện"
-      description="Sự kiện không tồn tại hoặc không còn khả dụng."
+      title="Sự kiện không khả dụng"
+      description="Sự kiện đã kết thúc, không còn được công bố hoặc không tồn tại."
     />
     <ErrorState v-else-if="errorMessage" :message="errorMessage" @retry="load" />
 
@@ -210,6 +210,8 @@ onBeforeUnmount(() => controller?.abort())
             <div><dt>Địa điểm</dt><dd>{{ event.location }}</dd></div>
             <div><dt>Thời gian bắt đầu</dt><dd><time :datetime="event.start_at">{{ formatDate(event.start_at) }}</time></dd></div>
             <div><dt>Thời gian kết thúc</dt><dd><time :datetime="event.end_at">{{ formatDate(event.end_at) }}</time></dd></div>
+            <div><dt>Mở bán vé</dt><dd><time :datetime="event.sale_start_at">{{ formatDate(event.sale_start_at) }}</time></dd></div>
+            <div><dt>Kết thúc bán vé</dt><dd><time :datetime="event.sale_end_at">{{ formatDate(event.sale_end_at) }}</time></dd></div>
           </dl>
           <p v-if="event.description" class="description">{{ event.description }}</p>
         </div>
@@ -231,8 +233,6 @@ onBeforeUnmount(() => controller?.abort())
               <h3>{{ ticket.name }}</h3>
               <p v-if="ticket.description" class="ticket-description">{{ ticket.description }}</p>
               <p class="ticket-price">{{ formatPrice(priceInCents(ticket.price)) }}</p>
-              <p v-if="ticket.sale_start_at" class="ticket-meta">Mở bán: <time :datetime="ticket.sale_start_at">{{ formatDate(ticket.sale_start_at) }}</time></p>
-              <p v-if="ticket.sale_end_at" class="ticket-meta">Kết thúc bán: <time :datetime="ticket.sale_end_at">{{ formatDate(ticket.sale_end_at) }}</time></p>
               <p v-if="ticket.available_quantity != null" class="ticket-meta">Còn {{ ticket.available_quantity }} vé</p>
             </div>
             <div class="quantity-control">

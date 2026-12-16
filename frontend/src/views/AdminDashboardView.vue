@@ -2,8 +2,6 @@
   <section class="dashboard">
     <h1>Tổng quan</h1>
     <p>Chào mừng đến trang quản trị. Bạn có thể tạo và quản lý sự kiện vừa tạo trong phiên làm việc này.</p>
-    <p>Hệ thống chưa cung cấp số liệu tổng quan hoặc danh sách đầy đủ sự kiện cho quản trị viên.</p>
-    <RouterLink class="button" :to="{ name: 'admin-events' }">Quản lý sự kiện</RouterLink>
   </section>
 </template>
 

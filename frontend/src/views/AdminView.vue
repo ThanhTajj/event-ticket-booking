@@ -3,6 +3,7 @@ import { inject, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import AdminEventForm from '../components/events/AdminEventForm.vue'
 import AdminTicketTypeManager from '../components/events/AdminTicketTypeManager.vue'
+import { confirmDialog } from '../composables/useDialog'
 import { cancelEvent, eventActionError, getEvent, listEvents, publishEvent } from '../services/adminEventService'
 import { formatStatus, requestError } from '../services/display'
 
@@ -119,30 +120,41 @@ async function transition(entry, action) {
   if (action === 'publish' && entry.event.status !== 'DRAFT') return
   if (action === 'cancel' && !['DRAFT', 'PUBLISHED'].includes(entry.event.status)) return
   const label = action === 'publish' ? 'xuất bản' : 'hủy'
-  if (!window.confirm(`Bạn có chắc chắn muốn ${label} sự kiện "${entry.event.name}"?`)) return
-  actionId.value = entry.event.id
-  busy.value = true
-  message.value = ''
-  errorMessage.value = ''
-  try {
-    entry.event = action === 'publish'
-      ? await publishEvent(entry.event.id)
-      : await cancelEvent(entry.event.id)
-    message.value = action === 'publish' ? 'Đã xuất bản sự kiện.' : 'Đã hủy sự kiện.'
-    await load()
-  } catch (error) {
-    if (!error.apiStatus || error.apiStatus >= 500 || error.apiCode === 'EVENT_STATUS_CONFLICT' || error.apiStatus === 404) {
-      entry.uncertain = true
+  return confirmDialog({
+    title: action === 'cancel' ? 'Xác nhận hủy sự kiện?' : 'Xác nhận xuất bản sự kiện?',
+    message: action === 'cancel'
+      ? `Bạn có chắc chắn muốn ${label} sự kiện "${entry.event.name}"? Thao tác này có thể ảnh hưởng đến việc đặt vé và không thể hoàn tác.`
+      : `Bạn có chắc chắn muốn ${label} sự kiện "${entry.event.name}"? Sự kiện sẽ hiển thị để khách hàng đặt vé.`,
+    confirmLabel: action === 'cancel' ? 'Xác nhận hủy' : 'Xuất bản sự kiện',
+    cancelLabel: action === 'cancel' ? 'Quay lại' : 'Hủy',
+    variant: action === 'cancel' ? 'danger' : 'default',
+    loadingLabel: action === 'cancel' ? 'Đang hủy…' : 'Đang xuất bản…',
+    onConfirm: async () => {
+      actionId.value = entry.event.id
+      busy.value = true
+      message.value = ''
+      errorMessage.value = ''
+      try {
+        entry.event = action === 'publish'
+          ? await publishEvent(entry.event.id)
+          : await cancelEvent(entry.event.id)
+        message.value = action === 'publish' ? 'Đã xuất bản sự kiện.' : 'Đã hủy sự kiện.'
+        await load()
+      } catch (error) {
+        if (!error.apiStatus || error.apiStatus >= 500 || error.apiCode === 'EVENT_STATUS_CONFLICT' || error.apiStatus === 404) {
+          entry.uncertain = true
+        }
+        errorMessage.value = eventActionError(error) || (
+          entry.uncertain
+            ? 'Không thể xác nhận trạng thái sự kiện. Vui lòng xem lại chi tiết hoặc tải lại danh sách.'
+            : requestError(error)
+        )
+      } finally {
+        actionId.value = null
+        busy.value = false
+      }
     }
-    errorMessage.value = eventActionError(error) || (
-      entry.uncertain
-        ? 'Không thể xác nhận trạng thái sự kiện. Vui lòng xem lại chi tiết hoặc tải lại danh sách.'
-        : requestError(error)
-    )
-  } finally {
-    actionId.value = null
-    busy.value = false
-  }
+  })
 }
 </script>
 

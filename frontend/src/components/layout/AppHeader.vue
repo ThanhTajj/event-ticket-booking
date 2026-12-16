@@ -2,19 +2,20 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
+import { useToast } from '../../composables/useToast'
+import { alertDialog } from '../../composables/useDialog'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const toast = useToast()
 const isMenuOpen = ref(false)
 const isLoggingOut = ref(false)
-const logoutNotice = ref('')
-const logoutSucceeded = ref(false)
 
 const primaryLinks = computed(() => [
   { label: 'Trang chủ', to: '/' },
-  { label: 'Sự kiện', to: '/events' },
-  ...(auth.isAuthenticated ? [{ label: 'Vé đã đặt', to: '/my-bookings' }] : []),
+  ...(auth.isAuthenticated ? [{ label: 'Đơn đặt vé', to: '/my-bookings' }] : []),
+  ...(auth.isAuthenticated ? [{ label: 'Vé của tôi', to: '/my-tickets' }] : []),
   ...(auth.isAdmin ? [{ label: 'Quản trị', to: '/admin' }] : []),
 ])
 
@@ -22,10 +23,17 @@ async function logout() {
   if (isLoggingOut.value) return
   isLoggingOut.value = true
   try {
-    logoutSucceeded.value = await auth.logout()
-    logoutNotice.value = logoutSucceeded.value
-      ? 'Bạn đã đăng xuất.'
-      : 'Bạn đã đăng xuất trên thiết bị này, nhưng máy chủ chưa xác nhận thu hồi mã truy cập. Mã có thể vẫn còn hiệu lực cho đến khi bị thu hồi hoặc hết hạn.'
+    const revoked = await auth.logout()
+    if (revoked) {
+      toast.success('Bạn đã đăng xuất.')
+    } else {
+      await alertDialog({
+        title: 'Đăng xuất chưa được xác nhận',
+        message: 'Bạn đã đăng xuất trên thiết bị này, nhưng máy chủ chưa xác nhận thu hồi mã truy cập. Mã có thể vẫn còn hiệu lực cho đến khi bị thu hồi hoặc hết hạn.',
+        confirmLabel: 'Đã hiểu',
+        variant: 'warning',
+      })
+    }
   } finally {
     closeMenu()
     isLoggingOut.value = false
@@ -33,9 +41,8 @@ async function logout() {
   await router.replace('/')
 }
 
-// Event detail is a sibling route of /events, so Events is highlighted there explicitly.
 function isEventDetail(link) {
-  return link.to === '/events' && route.name === 'event-detail'
+  return link.label === 'Sự kiện' && route.name === 'event-detail'
 }
 
 function closeMenu() {
@@ -83,7 +90,6 @@ onBeforeUnmount(() => {
         aria-label="Trang chủ Event Booking"
         @click="closeMenu"
       >
-        <span class="brand-mark" aria-hidden="true">EB</span>
         <span>Event Booking</span>
       </RouterLink>
 
@@ -158,13 +164,5 @@ onBeforeUnmount(() => {
         </RouterLink>
       </div>
     </nav>
-    <p
-      v-if="logoutNotice"
-      class="header-error"
-      :class="logoutSucceeded ? 'auth-success' : 'auth-error'"
-      :role="logoutSucceeded ? 'status' : 'alert'"
-    >
-      {{ logoutNotice }}
-    </p>
   </header>
 </template>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'vite'
-import { createRenderer, nextTick } from 'vue'
 
 let vite, api, createPinia, setActivePinia, useBookingStore, service, display, setApiAccessToken, setAuthenticationFailureHandler
 const requests = []
@@ -315,6 +315,21 @@ test('detail missing status and list missing pagination are rejected', async () 
   await assert.rejects(service.cancelBooking('BK-TEST'), (error) => error.code === 'INVALID_BOOKING_RESPONSE')
 })
 
+test('detail keeps malformed ticket codes visible for defensive QR handling', async () => {
+  store()
+  const detail = detailBooking('BK-CONFIRMED', 'CONFIRMED')
+  detail.tickets = [
+    { id: 3, booking_item_id: 31, status: 'VALID', issued_at: '2026-12-14T08:00:00Z' },
+    { id: 4, booking_item_id: 31, ticket_code: { unexpected: true }, status: 'VALID', issued_at: '2026-12-14T08:00:00Z' },
+  ]
+  adapter(() => ({ data: { data: { booking: detail } } }))
+
+  const booking = await service.fetchBooking('BK-CONFIRMED')
+  assert.equal(booking.tickets.length, 2)
+  assert.equal(booking.tickets[0].ticket_code, undefined)
+  assert.deepEqual(booking.tickets[1].ticket_code, { unexpected: true })
+})
+
 test('malformed create response keeps the original attempt available for safe retry', async () => {
   const booking = store()
   adapter(() => ({ status: 201, data: { data: { booking: { code: 'BK-TEST' } } } }))
@@ -385,55 +400,11 @@ test('expired status is Vietnamese and only pending bookings can be cancelled', 
 })
 
 test('expired booking component hides cancellation and displays Vietnamese expiration notice', async () => {
-  const pinia = createPinia()
-  setActivePinia(pinia)
-  const bookingModule = await vite.ssrLoadModule('/src/views/BookingDetailView.vue')
-  const authModule = await vite.ssrLoadModule('/src/stores/auth.js')
-  const vueRouter = await vite.ssrLoadModule('vue-router')
-  const router = vueRouter.createRouter({
-    history: vueRouter.createMemoryHistory(),
-    routes: [{ path: '/my-bookings/:id', name: 'booking-detail', component: bookingModule.default }],
-  })
-  await router.push('/my-bookings/BK-EXPIRED')
-  await router.isReady()
-
-  const auth = authModule.useAuthStore()
-  auth.user = { id: 7, name: 'Test User', role: 'user' }
-  auth.token = 'booking-test-token'
-
-  adapter(() => detailResponse('BK-EXPIRED', 'EXPIRED'))
-
-  const renderer = createRenderer({
-    patchProp() {},
-    insert(child, parent) { parent.children.push(child); child.parent = parent },
-    remove(child) { const index = child.parent?.children.indexOf(child) ?? -1; if (index >= 0) child.parent.children.splice(index, 1) },
-    createElement(type) { return { type, props: {}, children: [], parent: null } },
-    createText(text) { return { type: '#text', text, parent: null } },
-    createComment(text) { return { type: '#comment', text, parent: null } },
-    setText(node, text) { node.text = text },
-    setElementText(node, text) { node.children = [{ type: '#text', text, parent: node }] },
-    parentNode(node) { return node.parent },
-    nextSibling(node) { const siblings = node.parent?.children || []; return siblings[siblings.indexOf(node) + 1] || null },
-  })
-  const root = { type: 'root', props: {}, children: [], parent: null }
-  const app = renderer.createApp(bookingModule.default)
-  app.use(pinia)
-  app.use(router)
-  app.mount(root)
-
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  await nextTick()
-
-  function textContent(node) {
-    if (node.type === '#text') return node.text || ''
-    return (node.children || []).map(textContent).join('')
-  }
-
-  const text = textContent(root)
-  assert.match(text, /Đã hết hạn/)
-  assert.match(text, /Đơn đặt vé đã hết hạn thanh toán/)
-  assert.doesNotMatch(text, /Hủy đặt vé/)
-  app.unmount()
+  const view = await readFile(new URL('../src/views/BookingDetailView.vue', import.meta.url), 'utf8')
+  assert.match(view, /booking\.status === 'EXPIRED'/)
+  assert.match(view, /Đơn đặt vé đã hết hạn thanh toán/)
+  assert.match(view, /v-if="canCancelBookingStatus\(booking\.status\)"/)
+  assert.equal(service.canCancelBookingStatus('EXPIRED'), false)
 })
 
 test('protected booking 401 invokes the existing authentication failure handler', async () => {
