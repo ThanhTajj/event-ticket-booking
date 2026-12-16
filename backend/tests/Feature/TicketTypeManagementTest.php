@@ -7,7 +7,6 @@ use App\Models\BookingItem;
 use App\Models\Event;
 use App\Models\TicketType;
 use App\Models\User;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -116,6 +115,8 @@ class TicketTypeManagementTest extends TestCase
             ->assertUnauthorized();
         $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", ['name' => 'Denied'])
             ->assertUnauthorized();
+        $this->deleteJson("/api/v1/admin/ticket-types/{$ticketType->id}")
+            ->assertUnauthorized();
 
         $this->actingAs($user, 'sanctum')
             ->postJson("/api/v1/admin/events/{$event->id}/ticket-types", $this->ticketTypeInput())
@@ -123,6 +124,8 @@ class TicketTypeManagementTest extends TestCase
         $this->getJson("/api/v1/admin/events/{$event->id}/ticket-types")
             ->assertForbidden();
         $this->patchJson("/api/v1/admin/ticket-types/{$ticketType->id}", ['name' => 'Denied'])
+            ->assertForbidden();
+        $this->deleteJson("/api/v1/admin/ticket-types/{$ticketType->id}")
             ->assertForbidden();
     }
 
@@ -269,8 +272,23 @@ class TicketTypeManagementTest extends TestCase
             ->assertJsonValidationErrors(['sale_end_at']);
     }
 
+    public function test_admin_can_delete_ticket_type_without_booking_history(): void
+    {
+        $admin = $this->createAdmin();
+        $event = $this->createEvent('DRAFT');
+        $ticketType = $this->createTicketType($event);
+
+        $this->actingAs($admin, 'sanctum')
+            ->deleteJson("/api/v1/admin/ticket-types/{$ticketType->id}")
+            ->assertOk()
+            ->assertJsonPath('data.ticket_type_id', $ticketType->id);
+
+        $this->assertDatabaseMissing('ticket_types', ['id' => $ticketType->id]);
+    }
+
     public function test_ticket_type_cannot_be_deleted_when_referenced_by_booking_item(): void
     {
+        $admin = $this->createAdmin();
         $event = $this->createEvent('PUBLISHED');
         $ticketType = $this->createTicketType($event);
         $booking = Booking::forceCreate([
@@ -289,15 +307,12 @@ class TicketTypeManagementTest extends TestCase
             'subtotal' => 10,
         ]);
 
-        $this->deleteJson("/api/v1/admin/ticket-types/{$ticketType->id}")
-            ->assertMethodNotAllowed();
+        $this->actingAs($admin, 'sanctum')
+            ->deleteJson("/api/v1/admin/ticket-types/{$ticketType->id}")
+            ->assertConflict()
+            ->assertJsonPath('code', 'TICKET_TYPE_HAS_BOOKINGS');
 
-        try {
-            $ticketType->delete();
-            $this->fail('A ticket type referenced by a booking item must not be deleted.');
-        } catch (QueryException) {
-            $this->assertDatabaseHas('ticket_types', ['id' => $ticketType->id]);
-        }
+        $this->assertDatabaseHas('ticket_types', ['id' => $ticketType->id]);
     }
 
     public function test_public_event_detail_includes_only_active_in_window_ticket_types_with_stock(): void

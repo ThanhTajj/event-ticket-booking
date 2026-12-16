@@ -102,6 +102,37 @@ class TicketTypeController extends Controller
         ]);
     }
 
+    public function destroy(TicketType $ticketType): JsonResponse
+    {
+        $result = DB::transaction(function () use ($ticketType) {
+            $ticketType = TicketType::query()->lockForUpdate()->findOrFail($ticketType->id);
+
+            if ($ticketType->bookingItems()->exists()) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'TICKET_TYPE_HAS_BOOKINGS',
+                    'message' => 'Ticket types with bookings cannot be deleted.',
+                ], 409);
+            }
+
+            $ticketType->delete();
+
+            return $ticketType->id;
+        });
+
+        if ($result instanceof JsonResponse) {
+            return $result;
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Ticket type deleted successfully.',
+            'data' => [
+                'ticket_type_id' => $result,
+            ],
+        ]);
+    }
+
     private function validateSaleWindow(mixed $saleStartAt, mixed $saleEndAt): void
     {
         if (

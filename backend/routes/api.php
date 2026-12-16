@@ -31,6 +31,7 @@ Route::prefix('v1')->group(function () {
             Route::post('/events/{event}/ticket-types', [TicketTypeController::class, 'store']);
             Route::get('/events/{event}/ticket-types', [TicketTypeController::class, 'index']);
             Route::patch('/ticket-types/{ticketType}', [TicketTypeController::class, 'update']);
+            Route::delete('/ticket-types/{ticketType}', [TicketTypeController::class, 'destroy']);
         });
     });
 });

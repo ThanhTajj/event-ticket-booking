@@ -1,0 +1,62 @@
+import api from './api'
+
+function validateTicketType(ticketType, expectedEventId, expectedId) {
+  const quantityFields = [
+    'total_quantity',
+    'reserved_quantity',
+    'sold_quantity',
+    'available_quantity',
+  ]
+  if (!ticketType || !Number.isInteger(ticketType.id) || ticketType.id < 1 ||
+      (expectedId != null && ticketType.id !== expectedId) ||
+      !Number.isInteger(ticketType.event_id) ||
+      (expectedEventId != null && ticketType.event_id !== expectedEventId) ||
+      typeof ticketType.name !== 'string' ||
+      !(ticketType.description === null || typeof ticketType.description === 'string') ||
+      typeof ticketType.price !== 'string' || !Number.isFinite(Number(ticketType.price)) ||
+      !quantityFields.every((field) => Number.isInteger(ticketType[field]) && ticketType[field] >= 0) ||
+      ticketType.available_quantity !== (
+        ticketType.total_quantity - ticketType.reserved_quantity - ticketType.sold_quantity
+      ) ||
+      !['ACTIVE', 'INACTIVE'].includes(ticketType.status) ||
+      !['sale_start_at', 'sale_end_at'].every((field) => (
+        ticketType[field] === null ||
+        (typeof ticketType[field] === 'string' && Number.isFinite(Date.parse(ticketType[field])))
+      ))) {
+    throw new Error('Phản hồi loại vé không hợp lệ.')
+  }
+  return ticketType
+}
+
+export async function listTicketTypes(eventId) {
+  const response = await api.get(`/admin/events/${eventId}/ticket-types`, { requiresAuth: true })
+  const ticketTypes = response.data?.data?.ticket_types
+  if (!Array.isArray(ticketTypes)) throw new Error('Phản hồi danh sách loại vé không hợp lệ.')
+  return ticketTypes.map((ticketType) => validateTicketType(ticketType, eventId))
+}
+
+export async function createTicketType(eventId, payload) {
+  const response = await api.post(`/admin/events/${eventId}/ticket-types`, payload, { requiresAuth: true })
+  return validateTicketType(response.data?.data?.ticket_type, eventId)
+}
+
+export async function updateTicketType(ticketTypeId, payload, eventId) {
+  const response = await api.patch(`/admin/ticket-types/${ticketTypeId}`, payload, { requiresAuth: true })
+  return validateTicketType(response.data?.data?.ticket_type, eventId, ticketTypeId)
+}
+
+export async function deleteTicketType(ticketTypeId) {
+  const response = await api.delete(`/admin/ticket-types/${ticketTypeId}`, { requiresAuth: true })
+  const deletedId = response.data?.data?.ticket_type_id
+  if (!Number.isInteger(deletedId) || deletedId !== ticketTypeId) {
+    throw new Error('Phản hồi xóa loại vé không hợp lệ.')
+  }
+  return deletedId
+}
+
+export function ticketTypeActionError(error) {
+  if (error.apiCode === 'TICKET_TYPE_HAS_BOOKINGS') {
+    return 'Không thể xóa loại vé đã phát sinh đơn đặt vé nhằm bảo toàn lịch sử giao dịch.'
+  }
+  return null
+}

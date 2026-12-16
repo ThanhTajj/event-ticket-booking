@@ -39,10 +39,15 @@ before(async () => {
       load(id) {
         if (!id.endsWith('.vue.component-test.js')) return
         const path = id.slice(0, -'.component-test.js'.length)
-        const source = readFileSync(path, 'utf8').replace(
-          "from '../components/events/AdminEventForm.vue'",
-          "from '../components/events/AdminEventForm.vue.component-test.js'",
-        )
+        const source = readFileSync(path, 'utf8')
+          .replace(
+            "from '../components/events/AdminEventForm.vue'",
+            "from '../components/events/AdminEventForm.vue.component-test.js'",
+          )
+          .replace(
+            "from '../components/events/AdminTicketTypeManager.vue'",
+            "from '../components/events/AdminTicketTypeManager.vue.component-test.js'",
+          )
         return compileScript(parse(source, { filename: path }).descriptor, {
           id: 'component-test', inlineTemplate: true,
         }).content
