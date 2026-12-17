@@ -154,6 +154,42 @@ class TicketTypeManagementTest extends TestCase
             ->assertJsonPath('data.ticket_types.0.available_quantity', 5);
     }
 
+    public function test_admin_ticket_type_list_supports_safe_pagination(): void
+    {
+        $admin = $this->createAdmin();
+        $event = $this->createEvent('DRAFT');
+        $first = $this->createTicketType($event, ['name' => 'First type']);
+        $second = $this->createTicketType($event, ['name' => 'Second type']);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/v1/admin/events/{$event->id}/ticket-types?per_page=1&page=1")
+            ->assertOk()
+            ->assertJsonPath('data.ticket_types.0.id', $first->id)
+            ->assertJsonPath('data.pagination.current_page', 1)
+            ->assertJsonPath('data.pagination.last_page', 2)
+            ->assertJsonPath('data.pagination.per_page', 1)
+            ->assertJsonPath('data.pagination.total', 2)
+            ->assertJsonPath('data.pagination.from', 1)
+            ->assertJsonPath('data.pagination.to', 1);
+
+        $this->getJson("/api/v1/admin/events/{$event->id}/ticket-types?per_page=1&page=2")
+            ->assertOk()
+            ->assertJsonPath('data.ticket_types.0.id', $second->id);
+
+        foreach ([
+            ['page' => 0],
+            ['page' => 'invalid'],
+            ['per_page' => 0],
+            ['per_page' => 101],
+        ] as $query) {
+            $this->getJson(
+                "/api/v1/admin/events/{$event->id}/ticket-types?".http_build_query($query)
+            )
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(array_keys($query));
+        }
+    }
+
     public function test_admin_update_preserves_inventory_and_can_change_status(): void
     {
         $admin = $this->createAdmin();

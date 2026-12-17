@@ -23,7 +23,7 @@ class TicketController extends Controller
             $request->user(),
             (int) ($validated['per_page'] ?? 15),
             (int) ($validated['page'] ?? 1)
-        );
+        )->appends($request->only(['per_page']));
 
         return response()->json([
             'success' => true,
@@ -32,12 +32,7 @@ class TicketController extends Controller
                 'tickets' => $tickets->getCollection()
                     ->map(fn (Ticket $ticket): array => TicketResource::make($ticket))
                     ->values(),
-                'pagination' => [
-                    'current_page' => $tickets->currentPage(),
-                    'last_page' => $tickets->lastPage(),
-                    'per_page' => $tickets->perPage(),
-                    'total' => $tickets->total(),
-                ],
+                'pagination' => $this->pagination($tickets),
             ],
         ]);
     }

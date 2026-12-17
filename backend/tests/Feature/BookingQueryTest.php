@@ -97,6 +97,8 @@ class BookingQueryTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.pagination.per_page', 1)
             ->assertJsonPath('data.pagination.total', 2)
+            ->assertJsonPath('data.pagination.from', 1)
+            ->assertJsonPath('data.pagination.to', 1)
             ->assertJsonPath('data.bookings.0.id', $newer->id)
             ->assertJsonMissing(['code' => $older->code])
             ->assertJsonMissing(['code' => 'BK-OTHER-'.$this->runIdentifier]);
@@ -124,6 +126,9 @@ class BookingQueryTest extends TestCase
         $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/bookings?per_page=101')
             ->assertUnprocessable();
+
+        $this->getJson('/api/v1/bookings?page=invalid')->assertUnprocessable();
+        $this->getJson('/api/v1/bookings?per_page=-1')->assertUnprocessable();
     }
 
     public function test_user_id_client_input_is_not_accepted(): void

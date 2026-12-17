@@ -9,22 +9,38 @@ use App\Http\Resources\TicketTypeResource;
 use App\Models\Event;
 use App\Models\TicketType;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class TicketTypeController extends Controller
 {
-    public function index(Event $event): JsonResponse
+    public function index(Request $request, Event $event): JsonResponse
     {
+        $validated = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
         $ticketTypes = $event->ticketTypes()
             ->orderBy('id')
-            ->get();
+            ->paginate(
+                (int) ($validated['per_page'] ?? 15),
+                [
+                    'id', 'event_id', 'name', 'description', 'price', 'total_quantity',
+                    'reserved_quantity', 'sold_quantity', 'status',
+                ],
+                'page',
+                (int) ($validated['page'] ?? 1)
+            )
+            ->appends($request->only(['per_page']));
 
         return response()->json([
             'success' => true,
             'message' => 'Ticket types retrieved successfully.',
             'data' => [
-                'ticket_types' => TicketTypeResource::collection($ticketTypes)->resolve(),
+                'ticket_types' => TicketTypeResource::collection($ticketTypes->getCollection())->resolve(),
+                'pagination' => $this->pagination($ticketTypes),
             ],
         ]);
     }
@@ -121,5 +137,4 @@ class TicketTypeController extends Controller
             ],
         ]);
     }
-
 }

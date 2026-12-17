@@ -26,7 +26,7 @@ class BookingController extends Controller
             $request->user(),
             (int) ($validated['per_page'] ?? 15),
             (int) ($validated['page'] ?? 1)
-        );
+        )->appends($request->only(['per_page']));
 
         return response()->json([
             'success' => true,
@@ -35,12 +35,7 @@ class BookingController extends Controller
                 'bookings' => $bookings->getCollection()
                     ->map(fn (Booking $booking): array => BookingResource::summary($booking))
                     ->values(),
-                'pagination' => [
-                    'current_page' => $bookings->currentPage(),
-                    'last_page' => $bookings->lastPage(),
-                    'per_page' => $bookings->perPage(),
-                    'total' => $bookings->total(),
-                ],
+                'pagination' => $this->pagination($bookings),
             ],
         ]);
     }

@@ -270,7 +270,7 @@ test('paginates on the server and shows the loading state between pages', async 
   finishSecond()
   await settled()
   assert.match(text(root), /Trang 2 \/ 3/)
-  assert.match(text(root), /35 bản ghi/)
+  assert.match(text(root), /Hiển thị 16–30 trên tổng số 35 lượt check-in/)
   app.unmount()
 })
 

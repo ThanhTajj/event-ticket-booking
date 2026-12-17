@@ -1,4 +1,5 @@
 import api from './api'
+import { parsePagination } from './pagination'
 import { requestError } from './display'
 
 function invalidResponse(message) {
@@ -59,21 +60,17 @@ export async function fetchTickets(page, signal) {
     params: { page },
     signal,
   })).data?.data
-  const pagination = data?.pagination
+  const pagination = parsePagination(data?.pagination)
 
   if (
     !Array.isArray(data?.tickets) ||
     data.tickets.some((ticket) => !isTicket(ticket)) ||
-    !isRecord(pagination) ||
-    !isPositiveInteger(pagination.current_page) ||
-    !isPositiveInteger(pagination.last_page) ||
-    !isPositiveInteger(pagination.per_page) ||
-    !isNonNegativeInteger(pagination.total)
+    !pagination
   ) {
     throw invalidResponse('Phản hồi danh sách vé không hợp lệ.')
   }
 
-  return data
+  return { ...data, pagination }
 }
 
 export async function fetchTicket(identifier, signal) {

@@ -68,7 +68,7 @@ class CheckInController extends Controller
         $checkIns = $checkInService->history(
             (int) ($validated['per_page'] ?? 15),
             (int) ($validated['page'] ?? 1)
-        );
+        )->appends($request->only(['per_page']));
 
         return response()->json([
             'success' => true,
@@ -77,12 +77,7 @@ class CheckInController extends Controller
                 'check_ins' => $checkIns->getCollection()
                     ->map(fn (CheckIn $checkIn): array => CheckInResource::make($checkIn))
                     ->values(),
-                'pagination' => [
-                    'current_page' => $checkIns->currentPage(),
-                    'last_page' => $checkIns->lastPage(),
-                    'per_page' => $checkIns->perPage(),
-                    'total' => $checkIns->total(),
-                ],
+                'pagination' => $this->pagination($checkIns),
             ],
         ]);
     }

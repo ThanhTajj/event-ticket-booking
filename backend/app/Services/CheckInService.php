@@ -86,7 +86,25 @@ class CheckInService
                 );
             }
 
-            $now = now('UTC');
+            $event = $booking->event;
+            $now = now()->utc();
+
+            if ($now->lt($event->start_at)) {
+                throw new CheckInException(
+                    'EVENT_NOT_STARTED',
+                    409,
+                    'The event has not started yet.'
+                );
+            }
+
+            if ($now->gt($event->end_at)) {
+                throw new CheckInException(
+                    'EVENT_ALREADY_ENDED',
+                    409,
+                    'The event has already ended.'
+                );
+            }
+
             $ticket->forceFill(['status' => 'USED'])->save();
 
             return $ticket->checkIn()->forceCreate([

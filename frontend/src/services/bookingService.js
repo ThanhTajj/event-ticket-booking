@@ -1,4 +1,5 @@
 import api from './api'
+import { parsePagination } from './pagination'
 import { requestError } from './display'
 
 function invalidResponse(message) {
@@ -100,14 +101,12 @@ export async function createBooking(payload, key) {
 export async function fetchBookings(page, signal) {
   const response = await api.get('/bookings', { requiresAuth: true, params: { page }, signal })
   const data = response.data?.data
-  const pagination = data?.pagination
-  if (!Array.isArray(data?.bookings) || !isRecord(pagination) ||
-      !isPositiveInteger(pagination.current_page) || !isPositiveInteger(pagination.last_page) ||
-      !isPositiveInteger(pagination.per_page) || !isNonNegativeInteger(pagination.total) ||
+  const pagination = parsePagination(data?.pagination)
+  if (!Array.isArray(data?.bookings) || !pagination ||
       data.bookings.some((booking) => !isSummaryBooking(booking))) {
     throw invalidResponse('Phản hồi danh sách đơn đặt vé không hợp lệ.')
   }
-  return data
+  return { ...data, pagination }
 }
 
 export async function fetchBooking(identifier, signal) {

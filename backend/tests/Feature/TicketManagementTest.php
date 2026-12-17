@@ -145,6 +145,43 @@ class TicketManagementTest extends TestCase
             ->assertJsonPath('data.ticket.id', $ownerTicket->id);
     }
 
+    public function test_owner_ticket_list_has_safe_stable_pagination(): void
+    {
+        [$owner, $other, $event, $ticketType] = $this->baseFixture();
+        $first = $this->createTicket($owner, $event, $ticketType);
+        $second = $this->createTicket($owner, $event, $ticketType);
+        $this->createTicket($other, $event, $ticketType);
+
+        $this->actingAs($owner, 'sanctum');
+        $pageOne = $this->getJson('/api/v1/tickets?per_page=1&page=1')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.current_page', 1)
+            ->assertJsonPath('data.pagination.last_page', 2)
+            ->assertJsonPath('data.pagination.per_page', 1)
+            ->assertJsonPath('data.pagination.total', 2)
+            ->assertJsonPath('data.pagination.from', 1)
+            ->assertJsonPath('data.pagination.to', 1)
+            ->json('data.tickets.0.id');
+        $pageTwo = $this->getJson('/api/v1/tickets?per_page=1&page=2')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.current_page', 2)
+            ->json('data.tickets.0.id');
+
+        $this->assertNotSame($pageOne, $pageTwo);
+        $this->assertEqualsCanonicalizing([$first->id, $second->id], [$pageOne, $pageTwo]);
+
+        foreach ([
+            ['page' => 0],
+            ['page' => 'invalid'],
+            ['per_page' => 0],
+            ['per_page' => 101],
+        ] as $query) {
+            $this->getJson('/api/v1/tickets?'.http_build_query($query))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(array_keys($query));
+        }
+    }
+
     private function baseFixture(): array
     {
         $admin = $this->createUser('admin');

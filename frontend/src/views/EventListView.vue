@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { fetchEvents } from '../services/eventService'
 import { requestError } from '../services/display'
 import EventGrid from '../components/events/EventGrid.vue'
+import PaginationControls from '../components/common/PaginationControls.js'
 import LoadingState from '../components/common/LoadingState.vue'
 import ErrorState from '../components/common/ErrorState.vue'
 import EmptyState from '../components/common/EmptyState.vue'
@@ -19,7 +20,7 @@ const keyword = ref(keywordInput.value.trim())
 const page = ref(Math.max(1, parseInt(route.query.page, 10) || 1))
 
 const events = ref([])
-const pagination = ref({ currentPage: 1, lastPage: 1, total: 0 })
+const pagination = ref({ currentPage: 1, lastPage: 1, total: 0, from: null, to: null })
 const loading = ref(false)
 const errorMessage = ref('')
 
@@ -27,11 +28,6 @@ let debounceTimer = null
 let controller = null
 
 const hasKeyword = computed(() => keyword.value !== '')
-const canPrev = computed(() => !loading.value && pagination.value.currentPage > 1)
-const canNext = computed(
-  () => !loading.value && pagination.value.currentPage < pagination.value.lastPage,
-)
-
 function syncUrl() {
   const query = {}
   if (keyword.value) query.keyword = keyword.value
@@ -46,6 +42,7 @@ async function load() {
 
   loading.value = true
   errorMessage.value = ''
+  events.value = []
 
   try {
     const result = await fetchEvents(
@@ -105,6 +102,18 @@ function goToPage(target) {
 
 onMounted(load)
 
+onBeforeRouteUpdate((to) => {
+  const nextKeyword = typeof to.query.keyword === 'string' ? to.query.keyword.trim() : ''
+  const nextPage = Math.max(1, parseInt(to.query.page, 10) || 1)
+  if (nextKeyword === keyword.value && nextPage === page.value) return
+
+  clearTimeout(debounceTimer)
+  keywordInput.value = nextKeyword
+  keyword.value = nextKeyword
+  page.value = nextPage
+  load()
+})
+
 onBeforeUnmount(() => {
   clearTimeout(debounceTimer)
   controller?.abort()
@@ -156,17 +165,16 @@ onBeforeUnmount(() => {
         <EventGrid :events="events" />
       </div>
 
-      <nav class="pagination" aria-label="Phân trang">
-        <button type="button" :disabled="!canPrev" @click="goToPage(pagination.currentPage - 1)">
-          Trước
-        </button>
-        <span class="pagination-status" aria-live="polite">
-          Trang {{ pagination.currentPage }} / {{ pagination.lastPage }}
-        </span>
-        <button type="button" :disabled="!canNext" @click="goToPage(pagination.currentPage + 1)">
-          Tiếp theo
-        </button>
-      </nav>
+      <PaginationControls
+        :current-page="pagination.currentPage"
+        :last-page="pagination.lastPage"
+        :total="pagination.total"
+        :from="pagination.from"
+        :to="pagination.to"
+        :loading="loading"
+        noun="sự kiện"
+        @change="goToPage"
+      />
     </template>
   </section>
 </template>
@@ -209,25 +217,6 @@ onBeforeUnmount(() => {
 .is-refreshing {
   opacity: 0.6;
   transition: opacity 0.15s ease;
-}
-
-.pagination {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  margin-top: var(--space-8);
-}
-
-.pagination-status {
-  color: var(--color-text-muted);
-  font-weight: 600;
-}
-
-.pagination button:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
 }
 
 @media (max-width: 600px) {

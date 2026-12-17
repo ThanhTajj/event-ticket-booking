@@ -1,4 +1,5 @@
 import api from './api'
+import { parsePagination } from './pagination'
 
 function validateTicketType(ticketType, expectedEventId, expectedId) {
   const quantityFields = [
@@ -24,11 +25,20 @@ function validateTicketType(ticketType, expectedEventId, expectedId) {
   return ticketType
 }
 
-export async function listTicketTypes(eventId) {
-  const response = await api.get(`/admin/events/${eventId}/ticket-types`, { requiresAuth: true })
-  const ticketTypes = response.data?.data?.ticket_types
-  if (!Array.isArray(ticketTypes)) throw new Error('Phản hồi danh sách loại vé không hợp lệ.')
-  return ticketTypes.map((ticketType) => validateTicketType(ticketType, eventId))
+export async function listTicketTypes(eventId, { page = 1, perPage = 15 } = {}) {
+  const response = await api.get(`/admin/events/${eventId}/ticket-types`, {
+    requiresAuth: true,
+    params: { page, per_page: perPage },
+  })
+  const data = response.data?.data
+  const pagination = parsePagination(data?.pagination)
+  if (!Array.isArray(data?.ticket_types) || !pagination) {
+    throw new Error('Phản hồi danh sách loại vé không hợp lệ.')
+  }
+  return {
+    ticketTypes: data.ticket_types.map((ticketType) => validateTicketType(ticketType, eventId)),
+    pagination,
+  }
 }
 
 export async function createTicketType(eventId, payload) {

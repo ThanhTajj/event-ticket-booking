@@ -1,22 +1,25 @@
 <script setup>
 import { inject, onMounted, ref } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AdminEventForm from '../components/events/AdminEventForm.vue'
 import AdminTicketTypeManager from '../components/events/AdminTicketTypeManager.vue'
+import PaginationControls from '../components/common/PaginationControls.js'
 import { confirmDialog } from '../composables/useDialog'
 import { cancelEvent, eventActionError, getEvent, listEvents, publishEvent } from '../services/adminEventService'
 import { formatStatus, requestError } from '../services/display'
 
 const events = ref([])
+const route = useRoute()
+const router = useRouter()
 const busy = inject('adminBusy')
 const auth = inject('adminAuth')
 const loading = ref(false)
 const detailId = ref(null)
-const keywordInput = ref('')
-const statusInput = ref('')
-const filters = ref({ keyword: '', status: '' })
-const requestedPage = ref(1)
-const pagination = ref({ current_page: 1, last_page: 1, per_page: 15, total: 0 })
+const keywordInput = ref(typeof route?.query?.keyword === 'string' ? route.query.keyword : '')
+const statusInput = ref(typeof route?.query?.status === 'string' ? route.query.status : '')
+const filters = ref({ keyword: keywordInput.value.trim(), status: statusInput.value })
+const requestedPage = ref(Math.max(1, parseInt(route?.query?.page, 10) || 1))
+const pagination = ref({ current_page: 1, last_page: 1, per_page: 15, total: 0, from: null, to: null })
 const editing = ref(null)
 const formOpen = ref(false)
 const formBusy = ref(false)
@@ -29,17 +32,20 @@ const dateFormat = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeS
 
 async function load(page = requestedPage.value) {
   requestedPage.value = page
+  syncUrl()
   loading.value = true
   errorMessage.value = ''
+  events.value = []
+  expandedId.value = null
   try {
     let result = await listEvents({ ...filters.value, page, perPage: 15 })
     if (page > result.pagination.last_page) {
       requestedPage.value = result.pagination.last_page
+      syncUrl()
       result = await listEvents({ ...filters.value, page: requestedPage.value, perPage: 15 })
     }
     events.value = result.events.map((event) => ({ event, uncertain: false }))
     pagination.value = result.pagination
-    expandedId.value = null
   } catch (error) {
     events.value = []
     errorMessage.value = requestError(error)
@@ -77,7 +83,32 @@ async function openEvent(entry, edit = false) {
   }
 }
 
-onMounted(() => load(1))
+function syncUrl() {
+  if (!router) return
+  const query = {}
+  if (filters.value.keyword) query.keyword = filters.value.keyword
+  if (filters.value.status) query.status = filters.value.status
+  if (requestedPage.value > 1) query.page = String(requestedPage.value)
+  router.replace({ query })
+}
+
+onMounted(() => load(requestedPage.value))
+
+if (router) onBeforeRouteUpdate((to) => {
+  const nextPage = Math.max(1, parseInt(to.query.page, 10) || 1)
+  const keyword = typeof to.query.keyword === 'string' ? to.query.keyword : ''
+  const status = typeof to.query.status === 'string' ? to.query.status : ''
+  if (
+    nextPage === requestedPage.value &&
+    keyword === filters.value.keyword &&
+    status === filters.value.status
+  ) return
+
+  keywordInput.value = keyword
+  statusInput.value = status
+  filters.value = { keyword, status }
+  load(nextPage)
+})
 
 onBeforeRouteLeave(() => {
   if (busy.value && auth.isAuthenticated) {
@@ -220,11 +251,17 @@ async function transition(entry, action) {
           :disabled="entry.uncertain || formOpen || actionId !== null || detailId !== null || ticketBusy" @click="transition(entry, 'cancel')">Hủy sự kiện</button>
       </div>
     </div>
-    <nav v-if="!loading && !errorMessage && pagination.total" class="event-actions" aria-label="Phân trang sự kiện">
-      <button type="button" :disabled="pagination.current_page <= 1 || formOpen || actionId !== null || detailId !== null || ticketBusy" @click="load(pagination.current_page - 1)">Trước</button>
-      <span>Trang {{ pagination.current_page }} / {{ pagination.last_page }} ({{ pagination.total }} sự kiện)</span>
-      <button type="button" :disabled="pagination.current_page >= pagination.last_page || formOpen || actionId !== null || detailId !== null || ticketBusy" @click="load(pagination.current_page + 1)">Tiếp theo</button>
-    </nav>
+    <PaginationControls
+      v-if="!loading && !errorMessage && pagination.total"
+      :current-page="pagination.current_page"
+      :last-page="pagination.last_page"
+      :total="pagination.total"
+      :from="pagination.from"
+      :to="pagination.to"
+      :loading="loading || formOpen || actionId !== null || detailId !== null || ticketBusy"
+      noun="sự kiện"
+      @change="load"
+    />
   </section>
 </template>
 

@@ -22,7 +22,12 @@ class TicketService
                 ->orderByDesc('issued_at')
                 ->orderByDesc('id')
         )
-            ->paginate($perPage, ['*'], 'page', $page);
+            ->paginate(
+                $perPage,
+                ['id', 'booking_id', 'booking_item_id', 'ticket_code', 'status', 'issued_at'],
+                'page',
+                $page
+            );
     }
 
     public function findVisible(User $user, int $ticketId): ?Ticket

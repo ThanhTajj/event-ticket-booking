@@ -27,7 +27,7 @@ class EventController extends Controller
         $validated = $request->validate([
             'keyword' => ['sometimes', 'nullable', 'string', 'max:255'],
             'page' => ['sometimes', 'integer', 'min:1'],
-            'per_page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
         $events = Event::query()
@@ -41,11 +41,15 @@ class EventController extends Controller
             ->orderBy('start_at')
             ->orderBy('id')
             ->paginate(
-                $validated['per_page'] ?? 15,
-                ['*'],
+                (int) ($validated['per_page'] ?? 15),
+                [
+                    'id', 'name', 'slug', 'description', 'location', 'image_path',
+                    'start_at', 'end_at', 'sale_start_at', 'sale_end_at', 'status',
+                ],
                 'page',
-                $validated['page'] ?? 1
-            );
+                (int) ($validated['page'] ?? 1)
+            )
+            ->appends($request->only(['keyword', 'per_page']));
 
         return response()->json([
             'success' => true,
@@ -54,12 +58,7 @@ class EventController extends Controller
                 'events' => $events->getCollection()
                     ->map(fn (Event $event): array => $this->eventData($event))
                     ->values(),
-                'pagination' => [
-                    'current_page' => $events->currentPage(),
-                    'last_page' => $events->lastPage(),
-                    'per_page' => $events->perPage(),
-                    'total' => $events->total(),
-                ],
+                'pagination' => $this->pagination($events),
             ],
         ]);
     }
@@ -113,10 +112,14 @@ class EventController extends Controller
             ->orderBy('id')
             ->paginate(
                 (int) ($validated['per_page'] ?? 15),
-                ['*'],
+                [
+                    'id', 'name', 'slug', 'description', 'location', 'image_path',
+                    'start_at', 'end_at', 'sale_start_at', 'sale_end_at', 'status',
+                ],
                 'page',
                 (int) ($validated['page'] ?? 1)
-            );
+            )
+            ->appends($request->only(['keyword', 'status', 'per_page']));
 
         return response()->json([
             'success' => true,
@@ -125,12 +128,7 @@ class EventController extends Controller
                 'events' => $events->getCollection()
                     ->map(fn (Event $event): array => $this->eventData($event))
                     ->values(),
-                'pagination' => [
-                    'current_page' => $events->currentPage(),
-                    'last_page' => $events->lastPage(),
-                    'per_page' => $events->perPage(),
-                    'total' => $events->total(),
-                ],
+                'pagination' => $this->pagination($events),
             ],
         ]);
     }

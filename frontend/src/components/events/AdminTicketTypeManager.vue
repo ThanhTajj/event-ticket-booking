@@ -15,10 +15,13 @@ import {
 } from '../../services/adminTicketTypeValidation'
 import { formatStatus, requestError } from '../../services/display'
 import { confirmDialog } from '../../composables/useDialog'
+import PaginationControls from '../common/PaginationControls.js'
 
 const props = defineProps({ event: { type: Object, required: true } })
 const emit = defineEmits(['busy', 'changed'])
 const ticketTypes = ref([])
+const page = ref(1)
+const pagination = ref({ current_page: 1, last_page: 1, per_page: 15, total: 0, from: null, to: null })
 const loading = ref(false)
 const actionId = ref(null)
 const formBusy = ref(false)
@@ -38,13 +41,20 @@ function setBusy(value) {
   emit('busy', value)
 }
 
-async function load() {
-  if (busy.value) return
+async function load(force = false) {
+  if (busy.value && !force) return
   loading.value = true
   setBusy(true)
   errorMessage.value = ''
+  ticketTypes.value = []
   try {
-    ticketTypes.value = await listTicketTypes(props.event.id)
+    let result = await listTicketTypes(props.event.id, { page: page.value, perPage: 15 })
+    if (page.value > result.pagination.last_page) {
+      page.value = result.pagination.last_page
+      result = await listTicketTypes(props.event.id, { page: page.value, perPage: 15 })
+    }
+    ticketTypes.value = result.ticketTypes
+    pagination.value = result.pagination
   } catch (error) {
     errorMessage.value = requestError(error)
   } finally {
@@ -87,7 +97,8 @@ async function submit() {
     if (editing.value) {
       ticketTypes.value = ticketTypes.value.map((item) => item.id === saved.id ? saved : item)
     } else {
-      ticketTypes.value = [...ticketTypes.value, saved].sort((a, b) => a.id - b.id)
+      page.value = Math.max(1, Math.ceil((pagination.value.total + 1) / pagination.value.per_page))
+      await load(true)
     }
     message.value = editing.value ? 'Đã cập nhật loại vé.' : 'Đã tạo loại vé.'
     emit('changed')
@@ -139,7 +150,7 @@ async function remove(ticketType) {
       errorMessage.value = ''
       try {
         await deleteTicketType(ticketType.id)
-        ticketTypes.value = ticketTypes.value.filter((item) => item.id !== ticketType.id)
+        await load(true)
         message.value = 'Đã xóa loại vé.'
         emit('changed')
       } catch (error) {
@@ -243,6 +254,17 @@ onMounted(load)
         </div>
       </article>
     </div>
+    <PaginationControls
+      v-if="!loading && !errorMessage && pagination.total"
+      :current-page="pagination.current_page"
+      :last-page="pagination.last_page"
+      :total="pagination.total"
+      :from="pagination.from"
+      :to="pagination.to"
+      :loading="busy"
+      noun="loại vé"
+      @change="(nextPage) => { page = nextPage; load() }"
+    />
   </section>
 </template>
 

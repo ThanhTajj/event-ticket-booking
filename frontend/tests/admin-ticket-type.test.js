@@ -169,12 +169,19 @@ test('admin ticket service calls protected CRUD endpoints and trusts validated i
     return {
       config, status: config.method === 'post' ? 201 : 200, headers: {},
       data: config.method === 'get'
-        ? { data: { ticket_types: [ticketType] } }
+        ? {
+            data: {
+              ticket_types: [ticketType],
+              pagination: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
+            },
+          }
         : { data: { ticket_type: ticketType } },
     }
   }
 
-  assert.deepEqual(await listTicketTypes(8), [ticketType])
+  const list = await listTicketTypes(8, { page: 1, perPage: 15 })
+  assert.deepEqual(list.ticketTypes, [ticketType])
+  assert.equal(list.pagination.total, 1)
   assert.deepEqual(await createTicketType(8, { name: ticketType.name }), ticketType)
   assert.deepEqual(await updateTicketType(21, { status: 'INACTIVE' }, 8), ticketType)
   assert.equal(await deleteTicketType(21), 21)
@@ -184,12 +191,18 @@ test('admin ticket service calls protected CRUD endpoints and trusts validated i
     ['patch', '/admin/ticket-types/21', true],
     ['delete', '/admin/ticket-types/21', true],
   ])
+  assert.deepEqual(requests[0].params, { page: 1, per_page: 15 })
 })
 
 test('admin ticket service rejects inconsistent inventory and maps booking conflicts', async () => {
   api.defaults.adapter = async (config) => ({
     config, status: 200, headers: {},
-    data: { data: { ticket_types: [{ ...ticketType, available_quantity: 99 }] } },
+    data: {
+      data: {
+        ticket_types: [{ ...ticketType, available_quantity: 99 }],
+        pagination: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
+      },
+    },
   })
   await assert.rejects(listTicketTypes(8), /không hợp lệ/)
   assert.match(ticketTypeActionError({ apiCode: 'TICKET_TYPE_HAS_BOOKINGS' }), /lịch sử giao dịch/)
@@ -201,7 +214,17 @@ test('admin ticket UI loads inventory and creates, edits, toggles and deletes ti
   api.defaults.adapter = async (config) => {
     requests.push(config)
     if (config.method === 'get') {
-      return { config, status: 200, headers: {}, data: { data: { ticket_types: [current] } } }
+      return {
+        config,
+        status: 200,
+        headers: {},
+        data: {
+          data: {
+            ticket_types: [current],
+            pagination: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
+          },
+        },
+      }
     }
     if (config.method === 'delete') {
       const error = new Error('Conflict')

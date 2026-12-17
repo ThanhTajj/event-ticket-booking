@@ -9,6 +9,7 @@ use App\Models\Event;
 use App\Models\Ticket;
 use App\Models\TicketType;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\IsolatedTestDatabase;
@@ -49,6 +50,7 @@ class CheckInApiTest extends TestCase
             Config::set('database.connections.mysql', $this->previousMysqlConnection);
             Config::set('database.default', $this->previousDefaultConnection);
             DB::setDefaultConnection($this->previousDefaultConnection);
+            Carbon::setTestNow();
             parent::tearDown();
         }
     }
@@ -150,16 +152,25 @@ class CheckInApiTest extends TestCase
             ->postJson('/api/v1/admin/check-ins', ['ticket_code' => $voidTicket->ticket_code])
             ->assertConflict()
             ->assertJsonPath('code', 'TICKET_NOT_VALID');
+        $this->assertSame('VOID', $voidTicket->fresh()->status);
+        $this->assertSame(0, CheckIn::query()->where('ticket_id', $voidTicket->id)->count());
 
         $this->actingAs($admin, 'sanctum')
             ->postJson('/api/v1/admin/check-ins', ['ticket_code' => $pendingTicket->ticket_code])
             ->assertConflict()
             ->assertJsonPath('code', 'TICKET_NOT_VALID');
+        $this->assertSame('VALID', $pendingTicket->fresh()->status);
+        $this->assertSame(0, CheckIn::query()->where('ticket_id', $pendingTicket->id)->count());
 
         $this->actingAs($admin, 'sanctum')
             ->postJson('/api/v1/admin/check-ins', ['ticket_code' => $cancelledEventTicket->ticket_code])
             ->assertConflict()
             ->assertJsonPath('code', 'TICKET_NOT_VALID');
+        $this->assertSame('VALID', $cancelledEventTicket->fresh()->status);
+        $this->assertSame(
+            0,
+            CheckIn::query()->where('ticket_id', $cancelledEventTicket->id)->count()
+        );
 
         $response = $this->actingAs($admin, 'sanctum')
             ->postJson('/api/v1/admin/check-ins', ['ticket_code' => $usedTicket->ticket_code])
@@ -167,7 +178,80 @@ class CheckInApiTest extends TestCase
             ->assertJsonPath('code', 'TICKET_ALREADY_USED');
 
         $response->assertJsonMissingPath('data');
+        $this->assertSame('USED', $usedTicket->fresh()->status);
         $this->assertSame(1, CheckIn::query()->where('ticket_id', $usedTicket->id)->count());
+    }
+
+    public function test_check_in_before_event_starts_is_rejected_without_changes(): void
+    {
+        $now = Carbon::parse('2026-12-17 10:00:00', 'UTC');
+        Carbon::setTestNow($now);
+        [$admin, $ticket] = $this->createTicket(
+            eventStartAt: $now->copy()->addSecond(),
+            eventEndAt: $now->copy()->addHour()
+        );
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/admin/check-ins', ['ticket_code' => $ticket->ticket_code])
+            ->assertConflict()
+            ->assertJsonPath('code', 'EVENT_NOT_STARTED');
+
+        $this->assertSame('VALID', $ticket->fresh()->status);
+        $this->assertSame(0, CheckIn::query()->where('ticket_id', $ticket->id)->count());
+    }
+
+    public function test_check_in_at_event_start_is_allowed(): void
+    {
+        $now = Carbon::parse('2026-12-17 10:00:00', 'UTC');
+        Carbon::setTestNow($now);
+        [$admin, $ticket] = $this->createTicket(
+            eventStartAt: $now,
+            eventEndAt: $now->copy()->addHour()
+        );
+
+        $this->assertCheckInAllowed($admin, $ticket);
+    }
+
+    public function test_check_in_during_event_is_allowed(): void
+    {
+        $now = Carbon::parse('2026-12-17 10:00:00', 'UTC');
+        Carbon::setTestNow($now);
+        [$admin, $ticket] = $this->createTicket(
+            eventStartAt: $now->copy()->subHour(),
+            eventEndAt: $now->copy()->addHour()
+        );
+
+        $this->assertCheckInAllowed($admin, $ticket);
+    }
+
+    public function test_check_in_at_event_end_is_allowed(): void
+    {
+        $now = Carbon::parse('2026-12-17 10:00:00', 'UTC');
+        Carbon::setTestNow($now);
+        [$admin, $ticket] = $this->createTicket(
+            eventStartAt: $now->copy()->subHour(),
+            eventEndAt: $now
+        );
+
+        $this->assertCheckInAllowed($admin, $ticket);
+    }
+
+    public function test_check_in_after_event_ends_is_rejected_without_changes(): void
+    {
+        $now = Carbon::parse('2026-12-17 10:00:00', 'UTC');
+        Carbon::setTestNow($now);
+        [$admin, $ticket] = $this->createTicket(
+            eventStartAt: $now->copy()->subHours(2),
+            eventEndAt: $now->copy()->subSecond()
+        );
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/admin/check-ins', ['ticket_code' => $ticket->ticket_code])
+            ->assertConflict()
+            ->assertJsonPath('code', 'EVENT_ALREADY_ENDED');
+
+        $this->assertSame('VALID', $ticket->fresh()->status);
+        $this->assertSame(0, CheckIn::query()->where('ticket_id', $ticket->id)->count());
     }
 
     public function test_admin_history_contains_safe_ticket_and_operator_details(): void
@@ -230,27 +314,38 @@ class CheckInApiTest extends TestCase
         ?User $knownAdmin = null,
         string $ticketStatus = 'VALID',
         string $bookingStatus = 'CONFIRMED',
-        string $eventStatus = 'PUBLISHED'
+        string $eventStatus = 'PUBLISHED',
+        ?Carbon $eventStartAt = null,
+        ?Carbon $eventEndAt = null
     ): array {
         $admin = $knownAdmin ?? $this->createUser('admin');
-        [$owner, $event, $ticketType] = $this->ticketBaseFixture($eventStatus);
+        [$owner, $event, $ticketType] = $this->ticketBaseFixture(
+            $eventStatus,
+            $eventStartAt,
+            $eventEndAt
+        );
         $ticket = $this->forceCreateTicket($owner, $event, $ticketType, $ticketStatus, $bookingStatus);
 
         return [$admin, $ticket];
     }
 
-    private function ticketBaseFixture(string $eventStatus = 'PUBLISHED'): array
-    {
+    private function ticketBaseFixture(
+        string $eventStatus = 'PUBLISHED',
+        ?Carbon $eventStartAt = null,
+        ?Carbon $eventEndAt = null
+    ): array {
         $owner = $this->createUser('user');
         $eventAdmin = $this->createUser('admin');
+        $startAt = $eventStartAt ?? now()->subHour();
+        $endAt = $eventEndAt ?? now()->addHour();
         $event = Event::forceCreate([
             'name' => 'Check-in Event',
             'slug' => 'check-in-event-'.$this->runIdentifier.'-'.bin2hex(random_bytes(4)),
             'location' => 'Test venue',
-            'start_at' => now()->addHour(),
-            'end_at' => now()->addHours(3),
-            'sale_start_at' => now()->subHour(),
-            'sale_end_at' => now()->addHour(),
+            'start_at' => $startAt,
+            'end_at' => $endAt,
+            'sale_start_at' => $startAt->copy()->subHour(),
+            'sale_end_at' => $startAt->copy(),
             'status' => $eventStatus,
             'created_by' => $eventAdmin->id,
         ]);
@@ -268,6 +363,16 @@ class CheckInApiTest extends TestCase
         ]);
 
         return [$owner, $event, $ticketType];
+    }
+
+    private function assertCheckInAllowed(User $admin, Ticket $ticket): void
+    {
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/admin/check-ins', ['ticket_code' => $ticket->ticket_code])
+            ->assertCreated();
+
+        $this->assertSame('USED', $ticket->fresh()->status);
+        $this->assertSame(1, CheckIn::query()->where('ticket_id', $ticket->id)->count());
     }
 
     private function forceCreateTicket(

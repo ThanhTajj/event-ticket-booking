@@ -96,6 +96,11 @@ class EventManagementTest extends TestCase
             ->assertJsonPath('data.pagination.current_page', 1)
             ->assertJsonPath('data.pagination.per_page', 1)
             ->assertJsonPath('data.pagination.total', 1)
+            ->assertJsonPath('data.pagination.last_page', 1)
+            ->assertJsonPath('data.pagination.from', 1)
+            ->assertJsonPath('data.pagination.to', 1)
+            ->assertJsonPath('data.pagination.next_page_url', null)
+            ->assertJsonPath('data.pagination.prev_page_url', null)
             ->assertJsonPath('data.events.0.name', 'Published Conference')
             ->assertJsonMissing(['name' => 'Draft Conference'])
             ->assertJsonMissing(['name' => 'Cancelled Conference']);
@@ -287,6 +292,27 @@ class EventManagementTest extends TestCase
             ->assertJsonPath('data.pagination.current_page', 2)
             ->assertJsonCount(1, 'data.events')
             ->assertJsonPath('data.events.0.id', $third->id);
+    }
+
+    public function test_public_event_list_uses_safe_pagination_defaults_and_limits(): void
+    {
+        $this->getJson('/api/v1/events')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.current_page', 1)
+            ->assertJsonPath('data.pagination.per_page', 15);
+
+        foreach ([
+            ['page' => 0],
+            ['page' => -1],
+            ['page' => 'invalid'],
+            ['per_page' => 0],
+            ['per_page' => -1],
+            ['per_page' => 101],
+        ] as $query) {
+            $this->getJson('/api/v1/events?'.http_build_query($query))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(array_keys($query));
+        }
     }
 
     public function test_admin_event_list_validates_query_parameters(): void

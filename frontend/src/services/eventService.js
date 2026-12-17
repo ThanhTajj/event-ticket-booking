@@ -1,4 +1,5 @@
 import api from './api'
+import { parsePagination } from './pagination'
 
 export async function fetchEvents({ keyword = '', page = 1, perPage } = {}, signal) {
   const params = { page }
@@ -9,14 +10,21 @@ export async function fetchEvents({ keyword = '', page = 1, perPage } = {}, sign
 
   const response = await api.get('/events', { params, signal, auth: false })
   const data = response.data?.data ?? {}
+  const pagination = parsePagination(data.pagination)
+
+  if (!Array.isArray(data.events) || !pagination) {
+    throw new Error('Phản hồi danh sách sự kiện không hợp lệ. Vui lòng thử lại.')
+  }
 
   return {
-    events: Array.isArray(data.events) ? data.events : [],
+    events: data.events,
     pagination: {
-      currentPage: data.pagination?.current_page ?? page,
-      lastPage: data.pagination?.last_page ?? 1,
-      perPage: data.pagination?.per_page ?? null,
-      total: data.pagination?.total ?? 0,
+      currentPage: pagination.current_page,
+      lastPage: pagination.last_page,
+      perPage: pagination.per_page,
+      total: pagination.total,
+      from: pagination.from,
+      to: pagination.to,
     },
   }
 }

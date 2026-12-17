@@ -1,4 +1,5 @@
 import api from './api'
+import { parsePagination } from './pagination'
 import { requestError } from './display'
 
 const MAX_TICKET_CODE_LENGTH = 100
@@ -66,18 +67,6 @@ function isHistoryItem(value) {
     value.ticket.check_in === undefined
 }
 
-function isPagination(value) {
-  return isRecord(value) &&
-    Number.isSafeInteger(value.current_page) &&
-    value.current_page >= 1 &&
-    Number.isSafeInteger(value.last_page) &&
-    value.last_page >= 1 &&
-    Number.isSafeInteger(value.per_page) &&
-    value.per_page >= 1 &&
-    Number.isSafeInteger(value.total) &&
-    value.total >= 0
-}
-
 function validateCode(ticketCode) {
   if (typeof ticketCode !== 'string' || !ticketCode.trim()) {
     throw invalidResponse('Vui lòng nhập mã vé.')
@@ -139,18 +128,19 @@ export async function listCheckIns({ page = 1, perPage = 15 } = {}) {
     params: { page, per_page: perPage },
   })
   const data = response.data?.data
+  const pagination = parsePagination(data?.pagination)
 
   if (
     !Array.isArray(data?.check_ins) ||
     !data.check_ins.every(isHistoryItem) ||
-    !isPagination(data.pagination)
+    !pagination
   ) {
     throw invalidResponse('Phản hồi lịch sử check-in không hợp lệ.')
   }
 
   return {
     checkIns: data.check_ins,
-    pagination: data.pagination,
+    pagination,
   }
 }
 

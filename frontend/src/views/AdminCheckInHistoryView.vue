@@ -1,16 +1,19 @@
 <script setup>
 import { inject, onMounted, ref } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { checkInError, listCheckIns } from '../services/checkInService'
 import { formatStatus, requestError } from '../services/display'
+import PaginationControls from '../components/common/PaginationControls.js'
 
 const busy = inject('adminBusy', ref(false))
 const auth = inject('adminAuth', null)
+const route = useRoute()
+const router = useRouter()
 const checkIns = ref([])
 const loading = ref(false)
 const errorMessage = ref('')
-const requestedPage = ref(1)
-const pagination = ref({ current_page: 1, last_page: 1, per_page: 15, total: 0 })
+const requestedPage = ref(Math.max(1, parseInt(route?.query?.page, 10) || 1))
+const pagination = ref({ current_page: 1, last_page: 1, per_page: 15, total: 0, from: null, to: null })
 const dateFormat = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short' })
 
 function formatDate(value) {
@@ -22,11 +25,17 @@ async function load(page = requestedPage.value) {
   if (loading.value) return
 
   requestedPage.value = Math.max(1, page)
+  syncUrl()
   loading.value = true
   busy.value = true
   errorMessage.value = ''
   try {
-    const result = await listCheckIns({ page: requestedPage.value, perPage: 15 })
+    let result = await listCheckIns({ page: requestedPage.value, perPage: 15 })
+    if (requestedPage.value > result.pagination.last_page) {
+      requestedPage.value = result.pagination.last_page
+      syncUrl()
+      result = await listCheckIns({ page: requestedPage.value, perPage: 15 })
+    }
     checkIns.value = result.checkIns
     pagination.value = result.pagination
   } catch (error) {
@@ -40,10 +49,23 @@ async function load(page = requestedPage.value) {
   }
 }
 
-onMounted(() => load(1))
+function syncUrl() {
+  if (!router) return
+  const query = { ...route.query }
+  if (requestedPage.value > 1) query.page = String(requestedPage.value)
+  else delete query.page
+  router.replace({ query })
+}
+
+onMounted(() => load(requestedPage.value))
 
 onBeforeRouteLeave(() => {
   if (busy.value && auth?.isAuthenticated) return false
+})
+
+if (router) onBeforeRouteUpdate((to) => {
+  const nextPage = Math.max(1, parseInt(to.query.page, 10) || 1)
+  if (nextPage !== requestedPage.value) load(nextPage)
 })
 </script>
 
@@ -124,23 +146,16 @@ onBeforeRouteLeave(() => {
         </table>
       </div>
 
-      <nav class="pagination" aria-label="Phân trang lịch sử check-in">
-        <button
-          type="button"
-          :disabled="loading || pagination.current_page <= 1"
-          @click="load(pagination.current_page - 1)"
-        >
-          Trước
-        </button>
-        <span>Trang {{ pagination.current_page }} / {{ pagination.last_page }} · {{ pagination.total }} bản ghi</span>
-        <button
-          type="button"
-          :disabled="loading || pagination.current_page >= pagination.last_page"
-          @click="load(pagination.current_page + 1)"
-        >
-          Tiếp theo
-        </button>
-      </nav>
+      <PaginationControls
+        :current-page="pagination.current_page"
+        :last-page="pagination.last_page"
+        :total="pagination.total"
+        :from="pagination.from"
+        :to="pagination.to"
+        :loading="loading"
+        noun="lượt check-in"
+        @change="load"
+      />
     </template>
   </section>
 </template>
@@ -155,7 +170,7 @@ onBeforeRouteLeave(() => {
 .state-box button { margin-top: var(--space-4); }
 .error-state { border-color: #fecaca; background: #fff7f7; }
 .spinner { display: inline-block; width: 1rem; height: 1rem; margin-right: var(--space-2); border: 2px solid var(--color-border); border-top-color: var(--color-primary); border-radius: 50%; vertical-align: text-bottom; animation: spin 0.8s linear infinite; }
-.table-summary, .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.table-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .table-summary { color: var(--color-text-muted); }
 .history-table-wrapper { overflow-x: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); margin: 10px 0; }
 table { width: 100%; border-collapse: collapse; }
@@ -170,8 +185,6 @@ dl { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
 dl div { display: grid; grid-template-columns: minmax(90px, auto) 1fr; gap: var(--space-2); }
 dt { color: var(--color-text-muted); font-weight: 650; }
 dd { margin: 0; overflow-wrap: anywhere; }
-.pagination { justify-content: center; }
-.pagination span { color: var(--color-text-muted); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 820px) {
   .history-table-wrapper { overflow: visible; border: 0; background: transparent; }
@@ -184,7 +197,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
   details { min-width: 0; }
 }
 @media (max-width: 520px) {
-  .page-heading .button, .pagination button { width: 100%; }
+  .page-heading .button { width: 100%; }
   .table-summary { align-items: flex-start; flex-direction: column; }
   td { grid-template-columns: 1fr; gap: var(--space-1); }
   dl div { grid-template-columns: 1fr; gap: 0; }

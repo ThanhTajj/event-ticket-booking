@@ -1,4 +1,5 @@
 import api from './api'
+import { parsePagination } from './pagination'
 
 function returnedEvent(response, expectedId, expectedStatus) {
   const event = response.data?.data?.event
@@ -26,11 +27,8 @@ export async function listEvents({ keyword, status, page, perPage }) {
   if (status) params.status = status
   const response = await api.get('/admin/events', { params, requiresAuth: true })
   const data = response.data?.data
-  const pagination = data?.pagination
-  if (!Array.isArray(data?.events) || !pagination ||
-      !['current_page', 'last_page', 'per_page', 'total'].every(
-        (field) => Number.isInteger(pagination[field]) && pagination[field] >= (field === 'total' ? 0 : 1),
-      )) {
+  const pagination = parsePagination(data?.pagination)
+  if (!Array.isArray(data?.events) || !pagination) {
     throw new Error('Phản hồi danh sách sự kiện không hợp lệ.')
   }
   return { events: data.events.map((event) => validateEvent(event)), pagination }

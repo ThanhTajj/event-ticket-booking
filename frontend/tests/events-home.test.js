@@ -213,6 +213,9 @@ test('home renders events and keeps search and pagination in the root URL', asyn
 
   assert.match(text(root), /Khám phá sự kiện/)
   assert.match(text(root), /Đêm nhạc Hà Nội/)
+  assert.match(text(root), /Hiển thị 10–18 trên tổng số 25 sự kiện/)
+  assert.equal(button(root, 'Trước').props.disabled, false)
+  assert.equal(button(root, 'Tiếp theo').props.disabled, false)
   assert.equal(requests[0].url, '/events')
   assert.deepEqual(requests[0].params, { page: 2, keyword: 'nhac', per_page: 9 })
 
@@ -223,12 +226,18 @@ test('home renders events and keeps search and pagination in the root URL', asyn
 
   assert.equal(router.currentRoute.value.fullPath, '/?keyword=hanoi')
   assert.deepEqual(requests.at(-1).params, { page: 1, keyword: 'hanoi', per_page: 9 })
+  assert.equal(button(root, 'Trước').props.disabled, true)
 
   await button(root, 'Tiếp theo').props.onClick()
   await settled()
 
   assert.equal(router.currentRoute.value.fullPath, '/?keyword=hanoi&page=2')
   assert.deepEqual(requests.at(-1).params, { page: 2, keyword: 'hanoi', per_page: 9 })
+
+  await button(root, 'Tiếp theo').props.onClick()
+  await settled()
+  assert.equal(router.currentRoute.value.fullPath, '/?keyword=hanoi&page=3')
+  assert.equal(button(root, 'Tiếp theo').props.disabled, true)
   app.unmount()
 })
 

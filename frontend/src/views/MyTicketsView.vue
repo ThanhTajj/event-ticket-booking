@@ -1,5 +1,6 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { fetchTickets, ticketError } from '../services/ticketService'
 import { formatStatus } from '../services/display'
@@ -8,11 +9,14 @@ import LoadingState from '../components/common/LoadingState.vue'
 import ErrorState from '../components/common/ErrorState.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import TicketCard from '../components/tickets/TicketCard.vue'
+import PaginationControls from '../components/common/PaginationControls.js'
 
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 const tickets = ref([])
 const pagination = ref(null)
-const page = ref(1)
+const page = ref(Math.max(1, parseInt(route?.query?.page, 10) || 1))
 const loading = ref(false)
 const errorMessage = ref('')
 let controller
@@ -23,12 +27,14 @@ async function load() {
   controller = current
   loading.value = true
   errorMessage.value = ''
+  tickets.value = []
 
   try {
     const data = await fetchTickets(page.value, current.signal)
     if (controller !== current) return
     if (page.value > data.pagination.last_page) {
       page.value = Math.max(1, data.pagination.last_page)
+      syncUrl()
       return load()
     }
     tickets.value = data.tickets
@@ -46,13 +52,22 @@ async function load() {
 function goToPage(next) {
   if (loading.value || !pagination.value || next < 1 || next > pagination.value.last_page) return
   page.value = next
+  syncUrl()
   load()
+}
+
+function syncUrl() {
+  if (!router) return
+  const query = { ...route.query }
+  if (page.value > 1) query.page = String(page.value)
+  else delete query.page
+  router.replace({ query })
 }
 
 watch(() => auth.user?.id, (userId) => {
   tickets.value = []
   pagination.value = null
-  page.value = 1
+  page.value = Math.max(1, parseInt(route?.query?.page, 10) || 1)
   errorMessage.value = ''
   if (userId == null) {
     controller?.abort()
@@ -61,6 +76,13 @@ watch(() => auth.user?.id, (userId) => {
   }
   load()
 }, { immediate: true })
+
+if (router) onBeforeRouteUpdate((to) => {
+  const nextPage = Math.max(1, parseInt(to.query.page, 10) || 1)
+  if (nextPage === page.value || auth.user?.id == null) return
+  page.value = nextPage
+  load()
+})
 
 onBeforeUnmount(() => {
   controller?.abort()
@@ -105,11 +127,16 @@ onBeforeUnmount(() => {
           <TicketCard :ticket="ticket" />
         </section>
       </div>
-      <nav class="pagination" aria-label="Phân trang vé">
-        <button type="button" :disabled="page <= 1" @click="goToPage(page - 1)">Trước</button>
-        <span>Trang {{ pagination.current_page }} / {{ pagination.last_page }} ({{ pagination.total }} vé)</span>
-        <button type="button" :disabled="page >= pagination.last_page" @click="goToPage(page + 1)">Tiếp theo</button>
-      </nav>
+      <PaginationControls
+        :current-page="pagination.current_page"
+        :last-page="pagination.last_page"
+        :total="pagination.total"
+        :from="pagination.from"
+        :to="pagination.to"
+        :loading="loading"
+        noun="vé"
+        @change="goToPage"
+      />
     </template>
   </section>
 </template>
@@ -122,8 +149,6 @@ onBeforeUnmount(() => {
 .ticket-heading > div { display: grid; gap: var(--space-1); }
 .ticket-heading p, .booking-reference { color: var(--color-text-muted); }
 .booking-reference { font-size: 0.9rem; }
-.pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-4); }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 @media (max-width: 640px) {
   .ticket-heading { flex-direction: column; }
