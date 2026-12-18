@@ -18,6 +18,11 @@ const statuses = {
   VOID: 'Đã vô hiệu hóa',
 }
 
+const errorCodes = {
+  EVENT_NOT_STARTED: 'Sự kiện chưa bắt đầu.',
+  EVENT_ENDED: 'Sự kiện đã kết thúc.',
+}
+
 export function formatStatus(status) {
   return statuses[status] || `Trạng thái không xác định (${status})`
 }
@@ -47,9 +52,26 @@ export function validationErrors(errors) {
 }
 
 export function requestError(error) {
-  if (error.apiStatus === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
-  if (error.apiStatus === 403) return 'Bạn không có quyền thực hiện thao tác này.'
-  if (error.apiStatus === 422) return 'Thông tin không hợp lệ. Vui lòng kiểm tra lại.'
-  if (!error.apiStatus && error.isAxiosError) return 'Không thể kết nối đến máy chủ. Vui lòng thử lại.'
+  if (!error) return 'Đã xảy ra lỗi. Vui lòng thử lại sau.'
+
+  const payload = error.apiData ?? error.response?.data ?? error.data ?? error
+  const code = payload?.code ?? error.code
+  const serverMessage = typeof payload?.message === 'string' ? payload.message.trim() : ''
+
+  if (code && errorCodes[code]) {
+    return errorCodes[code]
+  }
+
+  const status = error.apiStatus ?? error.response?.status
+  if (status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
+  if (status === 403) return 'Bạn không có quyền thực hiện thao tác này.'
+  if (status === 422) return serverMessage || 'Thông tin không hợp lệ. Vui lòng kiểm tra lại.'
+
+  if (serverMessage) return serverMessage
+
+  if (!status && error.isAxiosError) {
+    return 'Không thể kết nối đến máy chủ. Vui lòng thử lại.'
+  }
+
   return 'Đã xảy ra lỗi. Vui lòng thử lại sau.'
 }

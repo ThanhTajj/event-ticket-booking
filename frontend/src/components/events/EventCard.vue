@@ -82,20 +82,30 @@ const endLabel = computed(() => format(props.event.end_at))
 }
 
 .event-media {
+  position: relative;
+  width: 100%;
   aspect-ratio: 16 / 9;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
   background: rgba(79, 70, 229, 0.08);
 }
 
 .event-media img {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center;
 }
 
 .event-media-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
   color: var(--color-primary);
   font-size: 2.5rem;
   font-weight: 800;

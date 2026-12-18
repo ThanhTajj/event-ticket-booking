@@ -9,14 +9,31 @@ const props = defineProps({
   ticket: { type: Object, required: true },
 })
 
+const ticketTypeName = computed(() => {
+  const t = props.ticket || {}
+  return (
+    t.ticket_type_name ||
+    t.ticketTypeName ||
+    t.ticket_type?.name ||
+    t.type_name ||
+    'Chưa xác định loại vé'
+  )
+})
+
 const ticketCode = computed(() => ticketQrPayload(props.ticket) || 'Mã vé không khả dụng')
 </script>
 
 <template>
   <article class="ticket-card" :data-ticket-id="ticket.id">
     <div class="ticket-info">
-      <p class="eyebrow">Vé {{ ticket.id }}</p>
+      <p class="eyebrow">Vé #{{ ticket.id }}</p>
+
+      <div class="ticket-type">
+        {{ ticketTypeName }}
+      </div>
+
       <p class="ticket-code">{{ ticketCode }}</p>
+
       <dl>
         <div>
           <dt>Trạng thái</dt>
@@ -28,6 +45,7 @@ const ticketCode = computed(() => ticketQrPayload(props.ticket) || 'Mã vé khô
         </div>
       </dl>
     </div>
+
     <TicketQRCode :ticket="ticket" />
   </article>
 </template>
@@ -49,6 +67,10 @@ const ticketCode = computed(() => ticketQrPayload(props.ticket) || 'Mã vé khô
   display: grid;
   gap: var(--space-3);
   min-width: 0;
+}
+
+.ticket-type {
+  font-weight: 700;
 }
 
 .ticket-code {

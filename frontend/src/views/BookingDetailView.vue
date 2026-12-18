@@ -22,7 +22,35 @@ const cancelError = ref('')
 const notFound = ref(false)
 let controller
 let generation = 0
-const issuedTickets = computed(() => confirmedTickets(booking.value))
+
+function resolveTicketTypeName(ticket, items) {
+  const direct =
+    ticket?.ticket_type_name ||
+    ticket?.ticketTypeName ||
+    ticket?.ticket_type?.name ||
+    ticket?.type_name
+  if (direct) return direct
+
+  if (!Array.isArray(items) || !items.length) return ''
+
+  const matchedItem =
+    items.find((item) => ticket?.booking_item_id != null && item.id === ticket.booking_item_id) ||
+    items.find((item) => ticket?.ticket_type_id != null && item.ticket_type_id === ticket.ticket_type_id) ||
+    (items.length === 1 ? items[0] : null)
+
+  return matchedItem?.ticket_type_name || matchedItem?.ticket_type?.name || ''
+}
+
+const issuedTickets = computed(() => {
+  const currentBooking = booking.value
+  const tickets = confirmedTickets(currentBooking) || []
+  const items = currentBooking?.booking_items || []
+
+  return tickets.map((ticket) => ({
+    ...ticket,
+    ticket_type_name: resolveTicketTypeName(ticket, items),
+  }))
+})
 
 async function load() {
   controller?.abort()
