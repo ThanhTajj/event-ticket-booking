@@ -403,7 +403,7 @@ class CheckInApiTest extends TestCase
         return Ticket::forceCreate([
             'booking_id' => $booking->id,
             'booking_item_id' => $item->id,
-            'ticket_code' => 'TK-'.strtoupper(bin2hex(random_bytes(16))),
+            'ticket_code' => 'TK-'.strtoupper(bin2hex(random_bytes(10))),
             'status' => $ticketStatus,
             'issued_at' => now(),
         ]);

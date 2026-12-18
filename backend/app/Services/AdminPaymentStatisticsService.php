@@ -17,7 +17,19 @@ class AdminPaymentStatisticsService
     /**
      * Build aggregated payment statistics for the admin dashboard.
      *
-     * @param  array{from: Carbon, to: Carbon, period: string, event_id: int|null, timezone: string, page?: int, per_page?: int}  $filters
+     * @param  array{
+     *     from: Carbon,
+     *     to: Carbon,
+     *     period: string,
+     *     event_id: int|null,
+     *     timezone: string,
+     *     page?: int,
+     *     per_page?: int,
+     *     transaction_keyword?: string,
+     *     transaction_status?: string|null,
+     *     transactions_page?: int,
+     *     transactions_per_page?: int
+     * }  $filters
      * @return array<string, mixed>
      */
     public function getStatistics(array $filters): array
@@ -32,6 +44,12 @@ class AdminPaymentStatisticsService
         }
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = max(1, min(100, (int) ($filters['per_page'] ?? 15)));
+        $transactionKeyword = trim((string) ($filters['transaction_keyword'] ?? ''));
+        $transactionStatus = isset($filters['transaction_status']) && is_string($filters['transaction_status']) && trim($filters['transaction_status']) !== ''
+            ? trim($filters['transaction_status'])
+            : null;
+        $transactionsPage = max(1, (int) ($filters['transactions_page'] ?? 1));
+        $transactionsPerPage = max(1, min(100, (int) ($filters['transactions_per_page'] ?? 15)));
 
         $utcStart = $from->copy()->startOfDay()->utc()->format('Y-m-d H:i:s');
         $utcEndExclusive = $to->copy()->startOfDay()->addDay()->utc()->format('Y-m-d H:i:s');
@@ -62,6 +80,16 @@ class AdminPaymentStatisticsService
             $perPage
         );
 
+        $transactions = $this->aggregateTransactions(
+            $utcStart,
+            $utcEndExclusive,
+            $eventId,
+            $transactionKeyword,
+            $transactionStatus,
+            $transactionsPage,
+            $transactionsPerPage
+        );
+
         return [
             'filters' => [
                 'from' => $from->format('Y-m-d'),
@@ -71,12 +99,18 @@ class AdminPaymentStatisticsService
                 'timezone' => $timezone,
                 'page' => $page,
                 'per_page' => $perPage,
+                'transaction_keyword' => $transactionKeyword !== '' ? $transactionKeyword : null,
+                'transaction_status' => $transactionStatus,
+                'transactions_page' => $transactionsPage,
+                'transactions_per_page' => $transactionsPerPage,
             ],
             'overview' => $overview,
             'revenue_series' => $revenueSeries,
             'status_breakdown' => $statusBreakdown,
             'by_event' => $byEvent['items'],
             'by_event_pagination' => $byEvent['pagination'],
+            'transactions' => $transactions['items'],
+            'transactions_pagination' => $transactions['pagination'],
         ];
     }
 
@@ -298,6 +332,104 @@ class AdminPaymentStatisticsService
         ];
     }
 
+    /**
+     * Paginated payment transactions across all statuses, including SUCCEEDED payments whose bookings are in PAYMENT_REVIEW.
+     *
+     * @return array{items: array<int, array<string, mixed>>, pagination: array<string, int|null>}
+     */
+    private function aggregateTransactions(
+        string $utcStart,
+        string $utcEndExclusive,
+        ?int $eventId,
+        string $keyword,
+        ?string $status,
+        int $page,
+        int $perPage
+    ): array {
+        $paginator = $this->basePaymentQuery($utcStart, $utcEndExclusive, $eventId)
+            ->join('users', 'users.id', '=', 'bookings.user_id')
+            ->join('events', 'events.id', '=', 'bookings.event_id')
+            ->when(
+                $status !== null,
+                fn (Builder $query) => $query->where('payments.status', $status)
+            )
+            ->when($keyword !== '', function (Builder $query) use ($keyword): void {
+                $like = "%{$keyword}%";
+
+                $query->where(function (Builder $searchQuery) use ($like): void {
+                    $searchQuery->where('payments.transaction_code', 'like', $like)
+                        ->orWhere('payments.provider_transaction_id', 'like', $like)
+                        ->orWhere('bookings.code', 'like', $like)
+                        ->orWhere('users.name', 'like', $like)
+                        ->orWhere('users.email', 'like', $like)
+                        ->orWhere('events.name', 'like', $like);
+                });
+            })
+            ->select([
+                'payments.id as id',
+                'payments.transaction_code as transaction_code',
+                'payments.provider_transaction_id as provider_transaction_id',
+                'payments.provider as provider',
+                'payments.amount as amount',
+                'payments.status as status',
+                'payments.created_at as created_at',
+                'payments.paid_at as paid_at',
+                'bookings.id as booking_id',
+                'bookings.code as booking_code',
+                'bookings.status as booking_status',
+                'users.id as customer_id',
+                'users.name as customer_name',
+                'users.email as customer_email',
+                'events.id as event_id',
+                'events.name as event_name',
+            ])
+            ->orderByRaw(self::EFFECTIVE_AT_SQL.' DESC')
+            ->orderByDesc('payments.created_at')
+            ->orderByDesc('payments.id')
+            ->paginate($perPage, ['*'], 'transactions_page', $page);
+
+        $items = $paginator->getCollection()->map(function (object $row): array {
+            return [
+                'id' => (int) $row->id,
+                'transaction_code' => (string) $row->transaction_code,
+                'provider_transaction_id' => $row->provider_transaction_id !== null && $row->provider_transaction_id !== ''
+                    ? (string) $row->provider_transaction_id
+                    : null,
+                'provider' => (string) $row->provider,
+                'amount' => $this->centsToDecimal($this->decimalToCents((string) $row->amount)),
+                'status' => (string) $row->status,
+                'created_at' => $this->formatUtcTimestamp($row->created_at),
+                'paid_at' => $this->formatUtcTimestamp($row->paid_at),
+                'booking' => [
+                    'id' => (int) $row->booking_id,
+                    'code' => (string) $row->booking_code,
+                    'status' => (string) $row->booking_status,
+                ],
+                'customer' => [
+                    'id' => (int) $row->customer_id,
+                    'name' => (string) $row->customer_name,
+                    'email' => (string) $row->customer_email,
+                ],
+                'event' => [
+                    'id' => (int) $row->event_id,
+                    'name' => (string) $row->event_name,
+                ],
+            ];
+        })->values()->all();
+
+        return [
+            'items' => $items,
+            'pagination' => [
+                'current_page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'last_page' => $paginator->lastPage(),
+                'from' => $paginator->firstItem(),
+                'to' => $paginator->lastItem(),
+            ],
+        ];
+    }
+
     private function basePaymentQuery(
         string $utcStart,
         string $utcEndExclusive,
@@ -430,6 +562,15 @@ class AdminPaymentStatisticsService
         return $minutes === 0
             ? "{$sign}{$hours} hours"
             : "{$sign}{$totalMinutes} minutes";
+    }
+
+    private function formatUtcTimestamp(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return Carbon::parse((string) $value, 'UTC')->toISOString();
     }
 
     private function decimalToCents(string $decimal): int

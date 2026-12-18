@@ -41,7 +41,7 @@ class TicketService
             for ($ticket = 0; $ticket < (int) $item->quantity; $ticket++) {
                 $issued->push($item->tickets()->forceCreate([
                     'booking_id' => $booking->id,
-                    'ticket_code' => 'TK-'.strtoupper(bin2hex(random_bytes(16))),
+                    'ticket_code' => 'TK-'.strtoupper(bin2hex(random_bytes(10))),
                     'status' => 'VALID',
                     'issued_at' => $issuedAt,
                 ]));

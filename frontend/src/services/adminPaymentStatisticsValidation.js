@@ -14,6 +14,14 @@ export const STATISTICS_PERIOD_OPTIONS = [
   { value: 'year', label: 'Theo năm' },
 ]
 
+export const PAYMENT_TRANSACTION_STATUS_OPTIONS = [
+  { value: 'PENDING', label: 'Đang chờ xử lý' },
+  { value: 'SUCCEEDED', label: 'Thành công' },
+  { value: 'FAILED', label: 'Thất bại' },
+  { value: 'REFUND_PENDING', label: 'Chờ hoàn tiền' },
+  { value: 'REFUNDED', label: 'Đã hoàn tiền' },
+]
+
 export const MAX_DAYS_BY_PERIOD = {
   day: 366,
   week: 735,
@@ -22,6 +30,7 @@ export const MAX_DAYS_BY_PERIOD = {
 }
 
 const VALID_PERIODS = new Set(STATISTICS_PERIOD_OPTIONS.map((item) => item.value))
+const VALID_TRANSACTION_STATUSES = new Set(PAYMENT_TRANSACTION_STATUS_OPTIONS.map((item) => item.value))
 
 export function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -45,6 +54,13 @@ export function isMoneyString(value) {
 
 export function isDateString(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())
+}
+
+export function isNullableDate(value) {
+  return (
+    value === null ||
+    (typeof value === 'string' && value.length > 0 && !Number.isNaN(Date.parse(value)))
+  )
 }
 
 export function formatDateInTimezone(date, timezone = resolveClientTimezone()) {
@@ -150,6 +166,34 @@ export function validateStatisticsFilters(raw = {}) {
     errors.per_page = 'Số bản ghi mỗi trang không hợp lệ.'
   }
 
+  const transactionKeyword = typeof raw.transaction_keyword === 'string'
+    ? raw.transaction_keyword.trim()
+    : ''
+  if (transactionKeyword.length > 255) {
+    errors.transaction_keyword = 'Từ khóa tìm kiếm giao dịch không được vượt quá 255 ký tự.'
+  }
+
+  const transactionStatus = typeof raw.transaction_status === 'string'
+    ? raw.transaction_status.trim()
+    : ''
+  if (transactionStatus && !VALID_TRANSACTION_STATUSES.has(transactionStatus)) {
+    errors.transaction_status = 'Trạng thái giao dịch lọc không hợp lệ.'
+  }
+
+  const transactionsPage = raw.transactions_page === undefined
+    ? 1
+    : parseOptionalPositiveInt(raw.transactions_page)
+  if (!isPositiveInteger(transactionsPage)) {
+    errors.transactions_page = 'Số trang danh sách giao dịch không hợp lệ.'
+  }
+
+  const transactionsPerPage = raw.transactions_per_page === undefined
+    ? 15
+    : parseOptionalPositiveInt(raw.transactions_per_page)
+  if (!isPositiveInteger(transactionsPerPage) || transactionsPerPage > 100) {
+    errors.transactions_per_page = 'Số giao dịch mỗi trang không hợp lệ.'
+  }
+
   const params = {
     period: VALID_PERIODS.has(period) ? period : 'day',
     timezone,
@@ -159,6 +203,16 @@ export function validateStatisticsFilters(raw = {}) {
   if (from && isDateString(from)) params.from = from
   if (to && isDateString(to)) params.to = to
   if (eventId !== null && !Number.isNaN(eventId)) params.event_id = eventId
+  if (transactionKeyword) params.transaction_keyword = transactionKeyword
+  if (transactionStatus) params.transaction_status = transactionStatus
+  if (raw.transactions_page !== undefined) {
+    params.transactions_page = isPositiveInteger(transactionsPage) ? transactionsPage : 1
+  }
+  if (raw.transactions_per_page !== undefined) {
+    params.transactions_per_page = isPositiveInteger(transactionsPerPage) && transactionsPerPage <= 100
+      ? transactionsPerPage
+      : 15
+  }
 
   return {
     valid: Object.keys(errors).length === 0,
@@ -223,6 +277,37 @@ export function isPaymentStatisticsResponse(data) {
   }
 
   if (data.by_event_pagination !== undefined && !parsePagination(data.by_event_pagination)) {
+    return false
+  }
+
+  if (
+    !Array.isArray(data.transactions) ||
+    data.transactions.some((tx) =>
+      !isRecord(tx) ||
+      !isPositiveInteger(tx.id) ||
+      !isText(tx.transaction_code) ||
+      (tx.provider_transaction_id !== null && typeof tx.provider_transaction_id !== 'string') ||
+      !isText(tx.provider) ||
+      !isMoneyString(tx.amount) ||
+      !isText(tx.status) ||
+      !isNullableDate(tx.created_at) ||
+      !isNullableDate(tx.paid_at) ||
+      !isRecord(tx.booking) ||
+      !isPositiveInteger(tx.booking.id) ||
+      !isText(tx.booking.code) ||
+      !isText(tx.booking.status) ||
+      !isRecord(tx.customer) ||
+      !isPositiveInteger(tx.customer.id) ||
+      !isText(tx.customer.name) ||
+      !isText(tx.customer.email) ||
+      !isRecord(tx.event) ||
+      !isPositiveInteger(tx.event.id) ||
+      !isText(tx.event.name))
+  ) {
+    return false
+  }
+
+  if (data.transactions_pagination !== undefined && !parsePagination(data.transactions_pagination)) {
     return false
   }
 

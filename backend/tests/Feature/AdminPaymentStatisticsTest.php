@@ -83,7 +83,12 @@ class AdminPaymentStatisticsTest extends TestCase
             ->assertJsonPath('data.overview.average_payment', '0.00')
             ->assertJsonPath('data.by_event', [])
             ->assertJsonPath('data.by_event_pagination.total', 0)
-            ->assertJsonPath('data.by_event_pagination.last_page', 1);
+            ->assertJsonPath('data.by_event_pagination.last_page', 1)
+            ->assertJsonPath('data.transactions', [])
+            ->assertJsonPath('data.transactions_pagination.current_page', 1)
+            ->assertJsonPath('data.transactions_pagination.per_page', 15)
+            ->assertJsonPath('data.transactions_pagination.total', 0)
+            ->assertJsonPath('data.transactions_pagination.last_page', 1);
 
         $this->assertCount(3, $response->json('data.revenue_series'));
         $this->assertSame(['2026-12-16', '2026-12-17', '2026-12-18'], collect($response->json('data.revenue_series'))->pluck('bucket')->all());
@@ -475,6 +480,222 @@ class AdminPaymentStatisticsTest extends TestCase
         }
     }
 
+    public function test_transactions_list_includes_all_statuses_including_payment_review_and_supports_search_and_status_filter(): void
+    {
+        $admin = $this->createUser('admin');
+        $customerAlice = User::forceCreate([
+            'name' => 'Nguyễn Lan Anh',
+            'email' => 'lananh-'.$this->runIdentifier.'@example.test',
+            'password' => 'test-password',
+            'role' => 'user',
+        ]);
+        $customerBob = User::forceCreate([
+            'name' => 'Trần Minh Khôi',
+            'email' => 'minhkhoi-'.$this->runIdentifier.'@example.test',
+            'password' => 'test-password',
+            'role' => 'user',
+        ]);
+        $eventMusic = $this->createEvent($admin, 'Đêm Nhạc Mùa Thu');
+        $eventTech = $this->createEvent($admin, 'Hội Thảo Công Nghệ');
+
+        $confirmedBooking = $this->createBooking($customerAlice, $eventMusic, BookingStatus::CONFIRMED->value, '300000.00');
+        $succeededPayment = $this->createPayment(
+            $confirmedBooking,
+            PaymentStatus::SUCCEEDED->value,
+            '300000.00',
+            '2026-12-18 09:00:00',
+            '2026-12-18 08:55:00',
+            null,
+            'SEPAY-TX-1001'
+        );
+
+        $reviewBooking = $this->createBooking($customerBob, $eventTech, BookingStatus::PAYMENT_REVIEW->value, '450000.00');
+        $reviewPayment = $this->createPayment(
+            $reviewBooking,
+            PaymentStatus::SUCCEEDED->value,
+            '450000.00',
+            '2026-12-18 10:00:00',
+            '2026-12-18 09:50:00',
+            null,
+            'SEPAY-REVIEW-2002'
+        );
+
+        $pendingBooking = $this->createBooking($customerAlice, $eventMusic, BookingStatus::PENDING_PAYMENT->value, '150000.00');
+        $pendingPayment = $this->createPayment(
+            $pendingBooking,
+            PaymentStatus::PENDING->value,
+            '150000.00',
+            null,
+            '2026-12-18 11:00:00'
+        );
+
+        $failedBooking = $this->createBooking($customerBob, $eventMusic, BookingStatus::PENDING_PAYMENT->value, '150000.00');
+        $this->createPayment(
+            $failedBooking,
+            PaymentStatus::FAILED->value,
+            '150000.00',
+            null,
+            '2026-12-18 07:00:00'
+        );
+
+        $refundPendingBooking = $this->createBooking($customerAlice, $eventTech, BookingStatus::CANCELLED->value, '200000.00');
+        $this->createPayment(
+            $refundPendingBooking,
+            PaymentStatus::REFUND_PENDING->value,
+            '200000.00',
+            '2026-12-18 06:00:00',
+            '2026-12-18 05:55:00',
+            null,
+            'SEPAY-REF-3003'
+        );
+
+        $refundedBooking = $this->createBooking($customerBob, $eventTech, BookingStatus::CANCELLED->value, '100000.00');
+        $this->createPayment(
+            $refundedBooking,
+            PaymentStatus::REFUNDED->value,
+            '100000.00',
+            '2026-12-18 05:00:00',
+            '2026-12-18 04:55:00',
+            null,
+            'SEPAY-REF-4004'
+        );
+
+        $allResponse = $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&period=day&timezone=UTC')
+            ->assertOk()
+            ->assertJsonPath('data.transactions_pagination.total', 6)
+            ->assertJsonPath('data.overview.total_revenue', '750000.00')
+            ->assertJsonPath('data.overview.successful_payments', 2);
+
+        $transactions = collect($allResponse->json('data.transactions'))->keyBy('id');
+        $this->assertCount(6, $transactions);
+
+        // Verify SUCCEEDED transaction whose booking is PAYMENT_REVIEW is included with full fields
+        $reviewTx = $transactions->get($reviewPayment->id);
+        $this->assertNotNull($reviewTx);
+        $this->assertSame($reviewPayment->transaction_code, $reviewTx['transaction_code']);
+        $this->assertSame('SEPAY-REVIEW-2002', $reviewTx['provider_transaction_id']);
+        $this->assertSame($reviewBooking->code, $reviewTx['booking']['code']);
+        $this->assertSame(BookingStatus::PAYMENT_REVIEW->value, $reviewTx['booking']['status']);
+        $this->assertSame('Trần Minh Khôi', $reviewTx['customer']['name']);
+        $this->assertSame($customerBob->email, $reviewTx['customer']['email']);
+        $this->assertSame('Hội Thảo Công Nghệ', $reviewTx['event']['name']);
+        $this->assertSame('450000.00', $reviewTx['amount']);
+        $this->assertSame('sepay', $reviewTx['provider']);
+        $this->assertSame(PaymentStatus::SUCCEEDED->value, $reviewTx['status']);
+        $this->assertNotNull($reviewTx['created_at']);
+        $this->assertNotNull($reviewTx['paid_at']);
+
+        // Pending transaction has null paid_at and null provider_transaction_id
+        $pendingTx = $transactions->get($pendingPayment->id);
+        $this->assertNull($pendingTx['provider_transaction_id']);
+        $this->assertNull($pendingTx['paid_at']);
+
+        // Search by provider_transaction_id, transaction_code, booking code, customer, event
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&transaction_keyword=SEPAY-REVIEW-2002')
+            ->assertOk()
+            ->assertJsonPath('data.transactions_pagination.total', 1)
+            ->assertJsonPath('data.transactions.0.id', $reviewPayment->id)
+            // Overview and status breakdown remain untouched by transaction search
+            ->assertJsonPath('data.overview.total_revenue', '750000.00')
+            ->assertJsonPath('data.overview.successful_payments', 2);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&transaction_keyword='.urlencode($succeededPayment->transaction_code))
+            ->assertOk()
+            ->assertJsonPath('data.transactions_pagination.total', 1)
+            ->assertJsonPath('data.transactions.0.id', $succeededPayment->id);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&transaction_keyword='.urlencode($pendingBooking->code))
+            ->assertOk()
+            ->assertJsonPath('data.transactions_pagination.total', 1)
+            ->assertJsonPath('data.transactions.0.id', $pendingPayment->id);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&transaction_keyword='.urlencode('Nguyễn Lan Anh'))
+            ->assertOk()
+            ->assertJsonPath('data.transactions_pagination.total', 3);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&transaction_keyword='.urlencode('Hội Thảo Công Nghệ'))
+            ->assertOk()
+            ->assertJsonPath('data.transactions_pagination.total', 3);
+
+        // Status filter
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&transaction_status=SUCCEEDED')
+            ->assertOk()
+            ->assertJsonPath('data.transactions_pagination.total', 2)
+            ->assertJsonPath('data.overview.failed_payments', 1);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&transaction_status=INVALID_STATUS')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['transaction_status']);
+    }
+
+    public function test_transactions_pagination_defaults_to_15_and_is_independent_from_by_event_pagination(): void
+    {
+        $admin = $this->createUser('admin');
+        $customer = $this->createUser('user');
+        $eventOne = $this->createEvent($admin, 'Event Pagination One');
+        $eventTwo = $this->createEvent($admin, 'Event Pagination Two');
+
+        // 15 payments for eventOne, 1 payment for eventTwo => 16 transactions total, 2 events total
+        for ($i = 1; $i <= 15; $i++) {
+            $booking = $this->createBooking($customer, $eventOne, BookingStatus::CONFIRMED->value, '100000.00');
+            $this->createPayment(
+                $booking,
+                PaymentStatus::SUCCEEDED->value,
+                '100000.00',
+                sprintf('2026-12-18 10:%02d:00', $i),
+                sprintf('2026-12-18 10:%02d:00', $i),
+                null,
+                sprintf('TX-EV1-%02d', $i)
+            );
+        }
+
+        $bookingTwo = $this->createBooking($customer, $eventTwo, BookingStatus::CONFIRMED->value, '200000.00');
+        $oldestPayment = $this->createPayment(
+            $bookingTwo,
+            PaymentStatus::SUCCEEDED->value,
+            '200000.00',
+            '2026-12-18 09:00:00',
+            '2026-12-18 09:00:00',
+            null,
+            'TX-EV2-OLDEST'
+        );
+
+        // Default transactions_per_page=15, page=2 for by_event (per_page=1) while transactions_page=1
+        $res1 = $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&per_page=1&page=2')
+            ->assertOk()
+            ->assertJsonPath('data.by_event_pagination.current_page', 2)
+            ->assertJsonPath('data.by_event_pagination.last_page', 2)
+            ->assertJsonPath('data.by_event_pagination.total', 2)
+            ->assertJsonPath('data.by_event.0.event_id', $eventTwo->id)
+            ->assertJsonPath('data.transactions_pagination.current_page', 1)
+            ->assertJsonPath('data.transactions_pagination.per_page', 15)
+            ->assertJsonPath('data.transactions_pagination.total', 16)
+            ->assertJsonPath('data.transactions_pagination.last_page', 2);
+
+        $this->assertCount(15, $res1->json('data.transactions'));
+
+        // transactions_page=2 while by_event stays on page=1
+        $res2 = $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&timezone=UTC&per_page=1&page=1&transactions_page=2')
+            ->assertOk()
+            ->assertJsonPath('data.by_event_pagination.current_page', 1)
+            ->assertJsonPath('data.by_event.0.event_id', $eventOne->id)
+            ->assertJsonPath('data.transactions_pagination.current_page', 2)
+            ->assertJsonPath('data.transactions_pagination.last_page', 2)
+            ->assertJsonPath('data.transactions.0.id', $oldestPayment->id);
+
+        $this->assertCount(1, $res2->json('data.transactions'));
+    }
+
     private function createUser(string $role): User
     {
         return User::forceCreate([
@@ -525,13 +746,15 @@ class AdminPaymentStatisticsTest extends TestCase
         string $amount,
         ?string $paidAtUtc = null,
         ?string $createdAtUtc = null,
-        ?string $expiresAtUtc = null
+        ?string $expiresAtUtc = null,
+        ?string $providerTransactionId = null
     ): Payment {
         $payment = Payment::forceCreate([
             'booking_id' => $booking->id,
             'transaction_code' => 'ETB'.strtoupper(bin2hex(random_bytes(16))),
             'transfer_content' => 'ETB'.strtoupper(bin2hex(random_bytes(16))),
             'provider' => 'sepay',
+            'provider_transaction_id' => $providerTransactionId,
             'amount' => $amount,
             'status' => $status,
             'paid_at' => $paidAtUtc ? Carbon::parse($paidAtUtc, 'UTC') : null,

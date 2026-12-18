@@ -10,6 +10,7 @@ import { matchedRouteKey, routeLocationKey } from 'vue-router'
 let vite, api, timezoneHelper, validation, service, StatsView, renderer
 
 function domNode(type, text = '') {
+  const listeners = {}
   return {
     type,
     tagName: type.toUpperCase(),
@@ -17,10 +18,26 @@ function domNode(type, text = '') {
     children: [],
     props: {},
     style: {},
+    listeners,
     parent: null,
     get options() { return this.children.filter((child) => child.type === 'option') },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(event, handler) {
+      listeners[event] = listeners[event] || []
+      listeners[event].push(handler)
+    },
+    removeEventListener(event, handler) {
+      if (!listeners[event]) return
+      listeners[event] = listeners[event].filter((item) => item !== handler)
+    },
+    trigger(event, payload = {}) {
+      for (const handler of listeners[event] || []) {
+        handler(payload)
+      }
+      const propName = `on${event[0].toUpperCase()}${event.slice(1)}`
+      if (typeof this.props[propName] === 'function') {
+        this.props[propName](payload)
+      }
+    },
     getRootNode: () => globalThis.document,
   }
 }
@@ -64,6 +81,14 @@ async function settled() {
   }
 }
 
+function findElements(node, predicate, out = []) {
+  if (predicate(node)) out.push(node)
+  for (const child of node.children || []) {
+    findElements(child, predicate, out)
+  }
+  return out
+}
+
 function statsFixture(overrides = {}) {
   return {
     filters: {
@@ -74,6 +99,10 @@ function statsFixture(overrides = {}) {
       timezone: 'Asia/Ho_Chi_Minh',
       page: 1,
       per_page: 15,
+      transaction_keyword: null,
+      transaction_status: null,
+      transactions_page: 1,
+      transactions_per_page: 15,
     },
     overview: {
       total_revenue: '1200000.00',
@@ -118,6 +147,64 @@ function statsFixture(overrides = {}) {
       from: 1,
       to: 1,
     },
+    transactions: [
+      {
+        id: 101,
+        transaction_code: 'ETB20261218REVIEW',
+        provider_transaction_id: 'SP-998877',
+        provider: 'sepay',
+        amount: '400000.00',
+        status: 'SUCCEEDED',
+        created_at: '2026-12-18T02:00:00.000000Z',
+        paid_at: '2026-12-18T02:05:00.000000Z',
+        booking: {
+          id: 55,
+          code: 'BK-REVIEW-55',
+          status: 'PAYMENT_REVIEW',
+        },
+        customer: {
+          id: 12,
+          name: 'Nguyễn Văn A',
+          email: 'nguyenvana@example.test',
+        },
+        event: {
+          id: 9,
+          name: 'Liveshow Mùa Đông',
+        },
+      },
+      {
+        id: 102,
+        transaction_code: 'ETB20261218PENDING',
+        provider_transaction_id: null,
+        provider: 'sepay',
+        amount: '150000.00',
+        status: 'PENDING',
+        created_at: '2026-12-18T03:00:00.000000Z',
+        paid_at: null,
+        booking: {
+          id: 56,
+          code: 'BK-PENDING-56',
+          status: 'PENDING_PAYMENT',
+        },
+        customer: {
+          id: 13,
+          name: 'Trần Thị B',
+          email: 'tranthib@example.test',
+        },
+        event: {
+          id: 9,
+          name: 'Liveshow Mùa Đông',
+        },
+      },
+    ],
+    transactions_pagination: {
+      current_page: 1,
+      per_page: 15,
+      total: 2,
+      last_page: 1,
+      from: 1,
+      to: 2,
+    },
     ...overrides,
   }
 }
@@ -160,7 +247,9 @@ before(async () => {
       },
     }],
   })
-  globalThis.document = { activeElement: null }
+  globalThis.Document = class Document {}
+  globalThis.ShadowRoot = class ShadowRoot {}
+  globalThis.document = Object.assign(new globalThis.Document(), { activeElement: null })
   api = (await vite.ssrLoadModule('/src/services/api.js')).default
   timezoneHelper = await vite.ssrLoadModule('/src/services/timezone.js')
   validation = await vite.ssrLoadModule('/src/services/adminPaymentStatisticsValidation.js')
@@ -172,6 +261,8 @@ before(async () => {
 after(async () => {
   if (vite) await vite.close()
   delete globalThis.document
+  delete globalThis.Document
+  delete globalThis.ShadowRoot
 })
 
 test('payment statistics filter validation checks date order, period limits, and timezone', () => {
@@ -238,6 +329,30 @@ test('payment statistics filter validation checks date order, period limits, and
   })
   assert.equal(utcFilter.valid, true)
   assert.equal(utcFilter.params.timezone, 'UTC')
+
+  const txFilterValid = validation.validateStatisticsFilters({
+    from: '2026-12-01',
+    to: '2026-12-18',
+    transaction_keyword: '  ETB123  ',
+    transaction_status: 'SUCCEEDED',
+    transactions_page: 2,
+    transactions_per_page: 15,
+  })
+  assert.equal(txFilterValid.valid, true)
+  assert.equal(txFilterValid.params.transaction_keyword, 'ETB123')
+  assert.equal(txFilterValid.params.transaction_status, 'SUCCEEDED')
+  assert.equal(txFilterValid.params.transactions_page, 2)
+  assert.equal(txFilterValid.params.transactions_per_page, 15)
+
+  const txFilterInvalidStatus = validation.validateStatisticsFilters({
+    from: '2026-12-01',
+    to: '2026-12-18',
+    transaction_status: 'UNKNOWN',
+    transactions_page: 0,
+  })
+  assert.equal(txFilterInvalidStatus.valid, false)
+  assert.ok(txFilterInvalidStatus.errors.transaction_status)
+  assert.ok(txFilterInvalidStatus.errors.transactions_page)
 })
 
 test('payment statistics service requests backend and validates response payload', async () => {
@@ -267,6 +382,9 @@ test('payment statistics service requests backend and validates response payload
   assert.equal(data.overview.total_revenue, '1200000.00')
   assert.equal(data.by_event.length, 1)
   assert.equal(data.by_event_pagination.total, 1)
+  assert.equal(data.transactions.length, 2)
+  assert.equal(data.transactions[0].booking.status, 'PAYMENT_REVIEW')
+  assert.equal(data.transactions_pagination.total, 2)
 
   api.defaults.adapter = async (config) => ({
     status: 200,
@@ -328,8 +446,155 @@ test('payment statistics dashboard view renders KPIs, chart, status breakdown, a
   assert.match(renderedText, /1\.200\.000/)
   assert.match(renderedText, /Liveshow Mùa Đông/)
   assert.match(renderedText, /Biểu đồ doanh thu/)
+  assert.match(renderedText, /Danh sách giao dịch thanh toán/)
+  assert.match(renderedText, /ETB20261218REVIEW/)
+  assert.match(renderedText, /SP-998877/)
+  assert.match(renderedText, /BK-REVIEW-55/)
+  assert.match(renderedText, /Chờ kiểm tra thanh toán/)
+  assert.match(renderedText, /Nguyễn Văn A/)
+  assert.match(renderedText, /nguyenvana@example\.test/)
+  assert.match(renderedText, /sepay/)
+  assert.match(renderedText, /400\.000/)
   assert.ok(capturedStatsParams?.timezone)
   assert.equal(timezoneHelper.isValidIanaTimezone(capturedStatsParams.timezone), true)
   assert.notEqual(capturedStatsParams.timezone, 'Asia/Saigon')
+  app.unmount()
+})
+
+test('payment statistics transactions table supports search, status filter, and independent pagination', async () => {
+  const statsRequests = []
+  api.defaults.adapter = async (config) => {
+    if (config.url === '/admin/events') {
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            events: [],
+            pagination: { current_page: 1, last_page: 1, per_page: 100, total: 0, from: null, to: null },
+          },
+        },
+        headers: {},
+        config,
+      }
+    }
+    if (config.url === '/admin/payment-statistics') {
+      statsRequests.push(config.params)
+      const currentEventPage = config.params.page || 1
+      const currentTxPage = config.params.transactions_page || 1
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: statsFixture({
+            by_event_pagination: {
+              current_page: currentEventPage,
+              per_page: 15,
+              total: 20,
+              last_page: 2,
+              from: currentEventPage === 1 ? 1 : 16,
+              to: currentEventPage === 1 ? 15 : 20,
+            },
+            transactions_pagination: {
+              current_page: currentTxPage,
+              per_page: 15,
+              total: 32,
+              last_page: 3,
+              from: (currentTxPage - 1) * 15 + 1,
+              to: Math.min(32, currentTxPage * 15),
+            },
+          }),
+        },
+        headers: {},
+        config,
+      }
+    }
+    throw new Error(`Unexpected request: ${config.url}`)
+  }
+
+  const root = domNode('root')
+  const app = renderer.createApp(StatsView)
+  app.provide(routeLocationKey, vue.reactive({ query: {} }))
+  app.provide(matchedRouteKey, vue.shallowRef({ leaveGuards: new Set() }))
+  app.provide('adminBusy', vue.ref(false))
+  app.provide('adminAuth', { isAuthenticated: true, user: { id: 1, role: 'admin' } })
+  app.mount(root)
+  await settled()
+
+  assert.equal(statsRequests.length, 1)
+  assert.equal(statsRequests[0].page, 1)
+  assert.equal(statsRequests[0].transactions_page, 1)
+  assert.equal(statsRequests[0].transactions_per_page, 15)
+
+  // Two independent PaginationControls sections exist: [0] for by_event, [1] for transactions
+  const paginationBlocks = findElements(
+    root,
+    (node) => typeof node.props?.class === 'string' && node.props.class.includes('pagination-controls')
+  )
+  assert.equal(paginationBlocks.length, 2)
+
+  // Click page 2 on transactions pagination -> only transactions_page changes to 2, page stays 1
+  const txPage2Btn = findElements(
+    paginationBlocks[1],
+    (node) => node.type === 'button' && collectText(node).trim() === '2'
+  )[0]
+  assert.ok(txPage2Btn)
+  await txPage2Btn.props.onClick()
+  await settled()
+
+  assert.equal(statsRequests.length, 2)
+  assert.equal(statsRequests[1].page, 1)
+  assert.equal(statsRequests[1].transactions_page, 2)
+
+  // Click page 2 on by_event pagination -> page becomes 2 while transactions_page stays 2
+  const updatedPaginationBlocks = findElements(
+    root,
+    (node) => typeof node.props?.class === 'string' && node.props.class.includes('pagination-controls')
+  )
+  const eventPage2Btn = findElements(
+    updatedPaginationBlocks[0],
+    (node) => node.type === 'button' && collectText(node).trim() === '2'
+  )[0]
+  assert.ok(eventPage2Btn)
+  await eventPage2Btn.props.onClick()
+  await settled()
+
+  assert.equal(statsRequests.length, 3)
+  assert.equal(statsRequests[2].page, 2)
+  assert.equal(statsRequests[2].transactions_page, 2)
+
+  // Apply transaction search and status filter -> resets transactions_page to 1 while keeping by_event page 2
+  const txSearchInput = findElements(root, (node) => node.props?.id === 'tx-keyword')[0]
+  const txStatusSelect = findElements(root, (node) => node.props?.id === 'tx-status')[0]
+  const txForm = findElements(
+    root,
+    (node) => node.type === 'form' && typeof node.props?.class === 'string' && node.props.class.includes('tx-filter-bar')
+  )[0]
+  assert.ok(txSearchInput && txStatusSelect && txForm)
+
+  if (typeof txSearchInput.props['onUpdate:modelValue'] === 'function') {
+    txSearchInput.props['onUpdate:modelValue']('SP-998877')
+  } else {
+    txSearchInput.value = 'SP-998877'
+    txSearchInput.trigger('input', { target: txSearchInput })
+  }
+  if (typeof txStatusSelect.props['onUpdate:modelValue'] === 'function') {
+    txStatusSelect.props['onUpdate:modelValue']('SUCCEEDED')
+  } else {
+    for (const option of txStatusSelect.options) {
+      option.selected = option.value === 'SUCCEEDED'
+    }
+    txStatusSelect.value = 'SUCCEEDED'
+    txStatusSelect.trigger('change', { target: txStatusSelect })
+  }
+  await txForm.props.onSubmit({ preventDefault() {} })
+  await settled()
+
+  assert.equal(statsRequests.length, 4)
+  assert.equal(statsRequests[3].page, 2)
+  assert.equal(statsRequests[3].transactions_page, 1)
+  assert.equal(statsRequests[3].transaction_keyword, 'SP-998877')
+  assert.equal(statsRequests[3].transaction_status, 'SUCCEEDED')
+
   app.unmount()
 })

@@ -14,6 +14,7 @@ import {
   defaultDateRange,
   formatDateInTimezone,
   isDateString,
+  PAYMENT_TRANSACTION_STATUS_OPTIONS,
   resolveClientTimezone,
   shiftIsoDate,
   STATISTICS_PERIOD_OPTIONS,
@@ -44,6 +45,13 @@ function readFiltersFromQuery(query = {}) {
       : 'day',
     eventId: parsePositiveInt(query.event_id),
     page: Math.max(1, Number.parseInt(query.page, 10) || 1),
+    transactionKeyword: typeof query.transaction_keyword === 'string'
+      ? query.transaction_keyword.trim()
+      : '',
+    transactionStatus: PAYMENT_TRANSACTION_STATUS_OPTIONS.some((item) => item.value === query.transaction_status)
+      ? query.transaction_status
+      : '',
+    transactionsPage: Math.max(1, Number.parseInt(query.transactions_page, 10) || 1),
   }
 }
 
@@ -52,6 +60,8 @@ const fromInput = ref(initial.from)
 const toInput = ref(initial.to)
 const periodInput = ref(initial.period)
 const eventIdInput = ref(initial.eventId)
+const transactionKeywordInput = ref(initial.transactionKeyword)
+const transactionStatusInput = ref(initial.transactionStatus)
 
 const appliedFilters = ref({
   from: initial.from,
@@ -59,14 +69,22 @@ const appliedFilters = ref({
   period: initial.period,
   event_id: initial.eventId,
 })
+const appliedTransactionFilters = ref({
+  keyword: initial.transactionKeyword,
+  status: initial.transactionStatus,
+})
 const requestedPage = ref(initial.page)
+const transactionsPage = ref(initial.transactionsPage)
 
 const statistics = ref(null)
 const events = ref([])
 const eventsError = ref('')
 const loading = ref(false)
+const transactionsLoading = ref(false)
 const errorMessage = ref('')
+const transactionsError = ref('')
 const filterValidationError = ref('')
+const transactionFilterError = ref('')
 const activeBucketKey = ref(null)
 let controller = null
 
@@ -82,6 +100,19 @@ const byEventPagination = computed(() => statistics.value?.by_event_pagination |
   from: null,
   to: null,
 })
+const transactions = computed(() => statistics.value?.transactions || [])
+const transactionsPagination = computed(() => statistics.value?.transactions_pagination || {
+  current_page: 1,
+  last_page: 1,
+  per_page: 15,
+  total: 0,
+  from: null,
+  to: null,
+})
+const hasTransactionFilters = computed(() => Boolean(
+  appliedTransactionFilters.value.keyword ||
+  appliedTransactionFilters.value.status
+))
 
 const maxRevenueInSeries = computed(() => {
   let max = 0
@@ -185,6 +216,38 @@ function statusClass(status) {
   return ''
 }
 
+function bookingStatusClass(status) {
+  if (status === 'CONFIRMED') return 'status-succeeded'
+  if (status === 'PAYMENT_REVIEW') return 'status-pending'
+  if (status === 'CANCELLED') return 'status-failed'
+  return ''
+}
+
+function formatTransactionDate(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const timezone = statistics.value?.filters?.timezone || clientTimezone
+  try {
+    return date.toLocaleString('vi-VN', { timeZone: timezone })
+  } catch {
+    return date.toLocaleString('vi-VN')
+  }
+}
+
+function buildRequestParams(eventPage = requestedPage.value, txPage = transactionsPage.value) {
+  return {
+    ...appliedFilters.value,
+    timezone: clientTimezone,
+    page: eventPage,
+    per_page: 15,
+    transaction_keyword: appliedTransactionFilters.value.keyword,
+    transaction_status: appliedTransactionFilters.value.status,
+    transactions_page: txPage,
+    transactions_per_page: 15,
+  }
+}
+
 function syncUrl() {
   if (!router) return
   const query = {}
@@ -195,6 +258,15 @@ function syncUrl() {
   }
   if (appliedFilters.value.event_id) query.event_id = String(appliedFilters.value.event_id)
   if (requestedPage.value > 1) query.page = String(requestedPage.value)
+  if (appliedTransactionFilters.value.keyword) {
+    query.transaction_keyword = appliedTransactionFilters.value.keyword
+  }
+  if (appliedTransactionFilters.value.status) {
+    query.transaction_status = appliedTransactionFilters.value.status
+  }
+  if (transactionsPage.value > 1) {
+    query.transactions_page = String(transactionsPage.value)
+  }
   router.replace({ query })
 }
 
@@ -217,59 +289,84 @@ async function loadEventOptions() {
   }
 }
 
-async function load(page = requestedPage.value) {
-  const candidate = {
-    ...appliedFilters.value,
-    timezone: clientTimezone,
-    page,
-    per_page: 15,
-  }
+async function load(
+  page = requestedPage.value,
+  txPage = transactionsPage.value,
+  { transactionsOnly = false } = {}
+) {
+  const onlyTransactions = transactionsOnly && Boolean(statistics.value)
+  const candidate = buildRequestParams(page, txPage)
 
   const validation = validateStatisticsFilters(candidate)
   if (!validation.valid) {
-    filterValidationError.value = Object.values(validation.errors)[0] || 'Bộ lọc thống kê không hợp lệ.'
+    const message = Object.values(validation.errors)[0] || 'Bộ lọc thống kê không hợp lệ.'
+    if (onlyTransactions) {
+      transactionFilterError.value = message
+    } else {
+      filterValidationError.value = message
+    }
     return
   }
 
   filterValidationError.value = ''
+  transactionFilterError.value = ''
   controller?.abort()
   const currentController = new AbortController()
   controller = currentController
 
   requestedPage.value = Math.max(1, page)
+  transactionsPage.value = Math.max(1, txPage)
   syncUrl()
-  loading.value = true
+
+  if (onlyTransactions) {
+    transactionsLoading.value = true
+    transactionsError.value = ''
+  } else {
+    loading.value = true
+    transactionsLoading.value = false
+    errorMessage.value = ''
+    transactionsError.value = ''
+  }
   busy.value = true
-  errorMessage.value = ''
 
   try {
     let result = await fetchPaymentStatistics(candidate, currentController.signal)
     if (controller !== currentController) return
 
-    if (requestedPage.value > result.by_event_pagination.last_page) {
-      requestedPage.value = Math.max(1, result.by_event_pagination.last_page)
+    const clampedEventPage = requestedPage.value > result.by_event_pagination.last_page
+      ? Math.max(1, result.by_event_pagination.last_page)
+      : requestedPage.value
+    const clampedTxPage = transactionsPage.value > result.transactions_pagination.last_page
+      ? Math.max(1, result.transactions_pagination.last_page)
+      : transactionsPage.value
+
+    if (clampedEventPage !== requestedPage.value || clampedTxPage !== transactionsPage.value) {
+      requestedPage.value = clampedEventPage
+      transactionsPage.value = clampedTxPage
       syncUrl()
       result = await fetchPaymentStatistics(
-        {
-          ...appliedFilters.value,
-          timezone: clientTimezone,
-          page: requestedPage.value,
-          per_page: 15,
-        },
+        buildRequestParams(requestedPage.value, transactionsPage.value),
         currentController.signal
       )
       if (controller !== currentController) return
     }
 
     statistics.value = result
-    activeBucketKey.value = null
+    if (!onlyTransactions) {
+      activeBucketKey.value = null
+    }
   } catch (error) {
     if (controller !== currentController || error.code === 'ERR_CANCELED') return
-    statistics.value = null
-    errorMessage.value = adminPaymentStatisticsError(error)
+    if (onlyTransactions) {
+      transactionsError.value = adminPaymentStatisticsError(error)
+    } else {
+      statistics.value = null
+      errorMessage.value = adminPaymentStatisticsError(error)
+    }
   } finally {
     if (controller === currentController) {
       loading.value = false
+      transactionsLoading.value = false
       busy.value = false
     }
   }
@@ -288,6 +385,10 @@ function applyFilters() {
     timezone: clientTimezone,
     page: 1,
     per_page: 15,
+    transaction_keyword: appliedTransactionFilters.value.keyword,
+    transaction_status: appliedTransactionFilters.value.status,
+    transactions_page: 1,
+    transactions_per_page: 15,
   })
   if (!validation.valid) {
     filterValidationError.value = Object.values(validation.errors)[0] || 'Bộ lọc thống kê không hợp lệ.'
@@ -295,7 +396,7 @@ function applyFilters() {
   }
 
   appliedFilters.value = nextFilters
-  load(1)
+  load(1, 1)
 }
 
 function applyQuickPreset(preset) {
@@ -333,12 +434,57 @@ function resetFilters() {
     period: 'day',
     event_id: '',
   }
-  load(1)
+  load(1, 1)
+}
+
+function applyTransactionFilters() {
+  const nextKeyword = transactionKeywordInput.value.trim()
+  const nextStatus = transactionStatusInput.value || ''
+
+  const validation = validateStatisticsFilters({
+    ...appliedFilters.value,
+    timezone: clientTimezone,
+    page: requestedPage.value,
+    per_page: 15,
+    transaction_keyword: nextKeyword,
+    transaction_status: nextStatus,
+    transactions_page: 1,
+    transactions_per_page: 15,
+  })
+  if (!validation.valid) {
+    transactionFilterError.value = Object.values(validation.errors)[0] || 'Bộ lọc giao dịch không hợp lệ.'
+    return
+  }
+
+  appliedTransactionFilters.value = {
+    keyword: nextKeyword,
+    status: nextStatus,
+  }
+  load(requestedPage.value, 1, { transactionsOnly: true })
+}
+
+function resetTransactionFilters() {
+  transactionKeywordInput.value = ''
+  transactionStatusInput.value = ''
+  transactionFilterError.value = ''
+  appliedTransactionFilters.value = {
+    keyword: '',
+    status: '',
+  }
+  load(requestedPage.value, 1, { transactionsOnly: true })
+}
+
+function changeByEventPage(nextPage) {
+  load(nextPage, transactionsPage.value)
+}
+
+function changeTransactionsPage(nextPage) {
+  load(requestedPage.value, nextPage, { transactionsOnly: true })
 }
 
 onMounted(() => {
   loadEventOptions()
-  load(requestedPage.value)
+  load(requestedPage.value, transactionsPage.value)
 })
 
 if (router) {
@@ -349,7 +495,10 @@ if (router) {
       next.from === appliedFilters.value.from &&
       next.to === appliedFilters.value.to &&
       next.period === appliedFilters.value.period &&
-      next.eventId === appliedFilters.value.event_id
+      next.eventId === appliedFilters.value.event_id &&
+      next.transactionKeyword === appliedTransactionFilters.value.keyword &&
+      next.transactionStatus === appliedTransactionFilters.value.status &&
+      next.transactionsPage === transactionsPage.value
     ) {
       return
     }
@@ -358,13 +507,19 @@ if (router) {
     toInput.value = next.to
     periodInput.value = next.period
     eventIdInput.value = next.eventId
+    transactionKeywordInput.value = next.transactionKeyword
+    transactionStatusInput.value = next.transactionStatus
     appliedFilters.value = {
       from: next.from,
       to: next.to,
       period: next.period,
       event_id: next.eventId,
     }
-    load(next.page)
+    appliedTransactionFilters.value = {
+      keyword: next.transactionKeyword,
+      status: next.transactionStatus,
+    }
+    load(next.page, next.transactionsPage)
   })
 }
 
@@ -461,7 +616,7 @@ onBeforeUnmount(() => {
       v-else-if="errorMessage"
       title="Không thể tải thống kê thanh toán"
       :message="errorMessage"
-      @retry="load(requestedPage)"
+      @retry="load(requestedPage, transactionsPage)"
     />
 
     <template v-else-if="statistics && overview">
@@ -663,7 +818,162 @@ onBeforeUnmount(() => {
             :to="byEventPagination.to"
             :loading="loading"
             noun="sự kiện"
-            @change="load"
+            @change="changeByEventPage"
+          />
+        </template>
+      </section>
+
+      <section class="panel-card" aria-labelledby="transactions-list-title">
+        <div class="panel-header">
+          <div>
+            <h2 id="transactions-list-title">Danh sách giao dịch thanh toán</h2>
+            <p class="muted-note">
+              Hiển thị toàn bộ giao dịch trong khoảng thời gian đã chọn (bao gồm giao dịch thành công của đơn đang chờ kiểm tra thanh toán).
+            </p>
+          </div>
+          <span v-if="transactionsPagination.total > 0" class="muted-note">
+            {{ transactionsPagination.total }} giao dịch · Trang {{ transactionsPagination.current_page }} / {{ transactionsPagination.last_page }}
+          </span>
+        </div>
+
+        <form class="tx-filter-bar" @submit.prevent="applyTransactionFilters">
+          <div class="field tx-search-field">
+            <label for="tx-keyword">Tìm kiếm giao dịch</label>
+            <input
+              id="tx-keyword"
+              v-model="transactionKeywordInput"
+              type="search"
+              maxlength="255"
+              placeholder="Mã giao dịch, mã giao dịch, mã booking, khách hàng hoặc sự kiện"
+            >
+          </div>
+
+          <div class="field tx-status-field">
+            <label for="tx-status">Trạng thái giao dịch</label>
+            <select id="tx-status" v-model="transactionStatusInput">
+              <option value="">Tất cả trạng thái</option>
+              <option v-for="opt in PAYMENT_TRANSACTION_STATUS_OPTIONS" :key="opt.value" :value="opt.value">
+                {{ opt.label }}
+              </option>
+            </select>
+          </div>
+
+          <div class="tx-filter-actions">
+            <button type="submit" :disabled="transactionsLoading">Tìm kiếm</button>
+            <button
+              v-if="hasTransactionFilters || transactionKeywordInput || transactionStatusInput"
+              type="button"
+              class="button-secondary"
+              :disabled="transactionsLoading"
+              @click="resetTransactionFilters"
+            >
+              Xóa lọc
+            </button>
+          </div>
+        </form>
+
+        <p v-if="transactionFilterError" class="filter-error" role="alert">
+          {{ transactionFilterError }}
+        </p>
+
+        <LoadingState v-if="transactionsLoading && !transactions.length" message="Đang tải danh sách giao dịch thanh toán…" />
+
+        <ErrorState
+          v-else-if="transactionsError"
+          title="Không thể tải danh sách giao dịch thanh toán"
+          :message="transactionsError"
+          @retry="load(requestedPage, transactionsPage, { transactionsOnly: true })"
+        />
+
+        <EmptyState
+          v-else-if="!transactions.length"
+          :title="hasTransactionFilters ? 'Không tìm thấy giao dịch phù hợp' : 'Chưa có giao dịch thanh toán nào'"
+          :description="hasTransactionFilters
+            ? 'Không có giao dịch nào khớp với từ khóa hoặc trạng thái đã chọn trong khoảng thời gian này.'
+            : 'Không có giao dịch thanh toán nào được ghi nhận cho bộ lọc thống kê hiện tại.'"
+        >
+          <button
+            v-if="hasTransactionFilters"
+            type="button"
+            class="button-secondary"
+            @click="resetTransactionFilters"
+          >
+            Xóa bộ lọc giao dịch
+          </button>
+        </EmptyState>
+
+        <template v-else>
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Mã giao dịch</th>
+                  <th scope="col">Mã giao dịch</th>
+                  <th scope="col">Booking</th>
+                  <th scope="col">Khách hàng</th>
+                  <th scope="col">Sự kiện</th>
+                  <th scope="col">Số tiền</th>
+                  <th scope="col">Trạng thái</th>
+                  <th scope="col">Ngày tạo</th>
+                  <th scope="col">Ngày thanh toán</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="tx in transactions" :key="tx.id">
+                  <td data-label="Mã giao dịch">
+                    <strong class="mono">{{ tx.transaction_code }}</strong>
+                  </td>
+                  <td data-label="Mã giao dịch">
+                    <span class="mono">{{ tx.provider_transaction_id || '—' }}</span>
+                  </td>
+                  <td data-label="Booking">
+                    <strong class="mono">{{ tx.booking.code }}</strong>
+                    <small class="booking-status-note">
+                      <span
+                        class="status-pill status-pill-compact"
+                        :class="bookingStatusClass(tx.booking.status)"
+                      >
+                        {{ formatStatus(tx.booking.status) }}
+                      </span>
+                    </small>
+                  </td>
+                  <td data-label="Khách hàng">
+                    <strong>{{ tx.customer.name }}</strong>
+                    <small class="muted-note">{{ tx.customer.email }}</small>
+                  </td>
+                  <td data-label="Sự kiện">
+                    <strong>{{ tx.event.name }}</strong>
+                    <small class="muted-note">Mã sự kiện: #{{ tx.event.id }}</small>
+                  </td>
+                  <td data-label="Số tiền" class="nowrap">
+                    <strong>{{ formatVnd(tx.amount) }}</strong>
+                  </td>
+                  <td data-label="Trạng thái">
+                    <span class="status-pill" :class="statusClass(tx.status)">
+                      {{ formatStatus(tx.status) }}
+                    </span>
+                  </td>
+                  <td data-label="Ngày tạo" class="nowrap">
+                    {{ formatTransactionDate(tx.created_at) }}
+                  </td>
+                  <td data-label="Ngày thanh toán" class="nowrap">
+                    {{ formatTransactionDate(tx.paid_at) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <PaginationControls
+            v-if="transactionsPagination.last_page > 1"
+            :current-page="transactionsPagination.current_page"
+            :last-page="transactionsPagination.last_page"
+            :total="transactionsPagination.total"
+            :from="transactionsPagination.from"
+            :to="transactionsPagination.to"
+            :loading="transactionsLoading"
+            noun="giao dịch"
+            @change="changeTransactionsPage"
           />
         </template>
       </section>
@@ -780,7 +1090,23 @@ td strong, td small { display: block; }
   font-weight: 700;
   background: #f1f5f9;
   color: #475569;
+  white-space: nowrap;
 }
+.status-pill-compact {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.74rem;
+}
+.booking-status-note { margin-top: var(--space-1); }
+.mono { font-family: ui-monospace, monospace; font-size: 0.85rem; overflow-wrap: anywhere; }
+.nowrap { white-space: nowrap; }
+
+.tx-filter-bar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 0.8fr) auto;
+  gap: var(--space-3);
+  align-items: end;
+}
+.tx-filter-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .status-succeeded { background: #dcfce7; color: #166534; }
 .status-pending { background: #fef3c7; color: #92400e; }
 .status-failed { background: #fee2e2; color: #991b1b; }
@@ -788,6 +1114,7 @@ td strong, td small { display: block; }
 .status-refunded { background: #dbeafe; color: #1e40af; }
 
 @media (max-width: 760px) {
+  .tx-filter-bar { grid-template-columns: 1fr; }
   .table-wrapper { overflow: visible; border: 0; }
   table, tbody, tr, td { display: block; width: 100%; }
   thead { display: none; }

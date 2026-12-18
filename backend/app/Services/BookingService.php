@@ -612,7 +612,7 @@ class BookingService
         Carbon $now
     ): Booking {
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            $code = 'BK-'.strtoupper(bin2hex(random_bytes(16)));
+            $code = 'BK-'.strtoupper(bin2hex(random_bytes(10)));
 
             try {
                 return Booking::query()->forceCreate([

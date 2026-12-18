@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\PaymentStatus;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
@@ -54,6 +55,10 @@ class AdminPaymentStatisticsRequest extends FormRequest
             'timezone' => ['sometimes', 'nullable', 'string', 'timezone:all_with_bc'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'transaction_keyword' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'transaction_status' => ['sometimes', 'nullable', 'string', Rule::enum(PaymentStatus::class)],
+            'transactions_page' => ['sometimes', 'integer', 'min:1'],
+            'transactions_per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ];
     }
 
@@ -75,6 +80,14 @@ class AdminPaymentStatisticsRequest extends FormRequest
             'per_page.integer' => 'Số bản ghi mỗi trang không hợp lệ.',
             'per_page.min' => 'Số bản ghi mỗi trang tối thiểu là 1.',
             'per_page.max' => 'Số bản ghi mỗi trang tối đa là 100.',
+            'transaction_keyword.string' => 'Từ khóa tìm kiếm giao dịch không hợp lệ.',
+            'transaction_keyword.max' => 'Từ khóa tìm kiếm giao dịch không được vượt quá 255 ký tự.',
+            'transaction_status.*' => 'Trạng thái giao dịch lọc không hợp lệ.',
+            'transactions_page.integer' => 'Số trang danh sách giao dịch không hợp lệ.',
+            'transactions_page.min' => 'Số trang danh sách giao dịch phải lớn hơn hoặc bằng 1.',
+            'transactions_per_page.integer' => 'Số giao dịch mỗi trang không hợp lệ.',
+            'transactions_per_page.min' => 'Số giao dịch mỗi trang tối thiểu là 1.',
+            'transactions_per_page.max' => 'Số giao dịch mỗi trang tối đa là 100.',
         ];
     }
 
@@ -115,7 +128,19 @@ class AdminPaymentStatisticsRequest extends FormRequest
     }
 
     /**
-     * @return array{from: Carbon, to: Carbon, period: string, event_id: int|null, timezone: string, page: int, per_page: int}
+     * @return array{
+     *     from: Carbon,
+     *     to: Carbon,
+     *     period: string,
+     *     event_id: int|null,
+     *     timezone: string,
+     *     page: int,
+     *     per_page: int,
+     *     transaction_keyword: string,
+     *     transaction_status: string|null,
+     *     transactions_page: int,
+     *     transactions_per_page: int
+     * }
      */
     public function resolvedFilters(): array
     {
@@ -130,6 +155,14 @@ class AdminPaymentStatisticsRequest extends FormRequest
         $eventId = $this->filled('event_id') ? (int) $this->input('event_id') : null;
         $page = max(1, (int) ($this->input('page') ?? 1));
         $perPage = max(1, min(100, (int) ($this->input('per_page') ?? 15)));
+        $transactionKeyword = is_string($this->input('transaction_keyword'))
+            ? trim((string) $this->input('transaction_keyword'))
+            : '';
+        $transactionStatus = is_string($this->input('transaction_status')) && trim((string) $this->input('transaction_status')) !== ''
+            ? trim((string) $this->input('transaction_status'))
+            : null;
+        $transactionsPage = max(1, (int) ($this->input('transactions_page') ?? 1));
+        $transactionsPerPage = max(1, min(100, (int) ($this->input('transactions_per_page') ?? 15)));
 
         return [
             'from' => $from,
@@ -139,6 +172,10 @@ class AdminPaymentStatisticsRequest extends FormRequest
             'timezone' => $timezone,
             'page' => $page,
             'per_page' => $perPage,
+            'transaction_keyword' => $transactionKeyword,
+            'transaction_status' => $transactionStatus,
+            'transactions_page' => $transactionsPage,
+            'transactions_per_page' => $transactionsPerPage,
         ];
     }
 

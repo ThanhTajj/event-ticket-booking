@@ -41,6 +41,18 @@ export async function fetchPaymentStatistics(filters = {}, signal) {
         to: data.by_event.length ? data.by_event.length : null,
       }
 
+  const transactions = Array.isArray(data.transactions) ? data.transactions : []
+  const transactionsPagination = data.transactions_pagination
+    ? parsePagination(data.transactions_pagination)
+    : {
+        current_page: 1,
+        last_page: 1,
+        per_page: validation.params.transactions_per_page || 15,
+        total: transactions.length,
+        from: transactions.length ? 1 : null,
+        to: transactions.length ? transactions.length : null,
+      }
+
   return {
     filters: data.filters,
     overview: data.overview,
@@ -48,6 +60,8 @@ export async function fetchPaymentStatistics(filters = {}, signal) {
     status_breakdown: data.status_breakdown,
     by_event: data.by_event,
     by_event_pagination: pagination,
+    transactions,
+    transactions_pagination: transactionsPagination,
   }
 }
 
