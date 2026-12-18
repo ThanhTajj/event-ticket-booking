@@ -19,7 +19,8 @@ class SepayWebhookService
     ];
 
     public function __construct(
-        private readonly BookingService $bookingService
+        private readonly BookingService $bookingService,
+        private readonly ?TicketService $ticketService = null
     ) {}
 
     public function process(array $payload): void
@@ -134,6 +135,19 @@ class SepayWebhookService
                     $event,
                     'PAYMENT_ALREADY_SUCCEEDED',
                     'The payment was already successful.'
+                );
+
+                return;
+            }
+
+            if (in_array($payment->status, [
+                PaymentStatus::REFUND_PENDING,
+                PaymentStatus::REFUNDED,
+            ], true)) {
+                $this->completeEvent(
+                    $event,
+                    'PAYMENT_ALREADY_SETTLED',
+                    'The payment is already in a refund state.'
                 );
 
                 return;
@@ -389,16 +403,7 @@ class SepayWebhookService
             $now
         );
 
-        foreach ($items as $item) {
-            for ($ticket = 0; $ticket < (int) $item->quantity; $ticket++) {
-                $item->tickets()->forceCreate([
-                    'booking_id' => $booking->id,
-                    'ticket_code' => 'TK-'.strtoupper(bin2hex(random_bytes(16))),
-                    'status' => 'VALID',
-                    'issued_at' => $now,
-                ]);
-            }
-        }
+        ($this->ticketService ?? app(TicketService::class))->issueForBooking($booking, $items, $now);
     }
 
     protected function recordBookingHistory(

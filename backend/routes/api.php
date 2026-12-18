@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AdminPaymentReviewController;
+use App\Http\Controllers\Api\V1\AdminPaymentStatisticsController;
 use App\Http\Controllers\Api\V1\AdminTicketController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BookingController;
@@ -35,6 +37,12 @@ Route::prefix('v1')->group(function () {
         Route::get('/tickets/{ticket}', [TicketController::class, 'show']);
 
         Route::middleware('admin')->prefix('admin')->group(function () {
+            Route::get('/payment-statistics', AdminPaymentStatisticsController::class);
+            Route::get('/payment-reviews', [AdminPaymentReviewController::class, 'index']);
+            Route::get('/payment-reviews/{booking}', [AdminPaymentReviewController::class, 'show']);
+            Route::post('/payment-reviews/{booking}/confirm', [AdminPaymentReviewController::class, 'confirm']);
+            Route::post('/payment-reviews/{booking}/reject', [AdminPaymentReviewController::class, 'reject']);
+            Route::post('/payment-reviews/{booking}/complete-refund', [AdminPaymentReviewController::class, 'completeRefund']);
             Route::get('/tickets', [AdminTicketController::class, 'index']);
             Route::get('/tickets/{ticket}', [AdminTicketController::class, 'show']);
             Route::post('/check-ins/lookup', [CheckInController::class, 'lookup']);

@@ -51,6 +51,8 @@ async function logout() {
         <RouterLink :to="{ name: 'admin' }" exact-active-class="active">Tổng quan</RouterLink>
         <RouterLink :to="{ name: 'admin-events' }" exact-active-class="active">Quản lý sự kiện</RouterLink>
         <RouterLink :to="{ name: 'admin-tickets' }" active-class="active">Vé đã bán</RouterLink>
+        <RouterLink :to="{ name: 'admin-payment-reviews' }" active-class="active">Kiểm tra thanh toán</RouterLink>
+        <RouterLink :to="{ name: 'admin-payment-statistics' }" exact-active-class="active">Thống kê thanh toán</RouterLink>
         <RouterLink :to="{ name: 'admin-check-in' }" exact-active-class="active">Check-in</RouterLink>
         <RouterLink :to="{ name: 'admin-check-in-history' }" exact-active-class="active">Lịch sử check-in</RouterLink>
         <RouterLink to="/">Quay lại trang chủ</RouterLink>

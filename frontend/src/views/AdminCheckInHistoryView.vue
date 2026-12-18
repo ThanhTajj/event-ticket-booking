@@ -77,9 +77,6 @@ if (router) onBeforeRouteUpdate((to) => {
         <h1 id="check-in-history-title">Lịch sử check-in</h1>
         <p>Theo dõi các lượt check-in theo thứ tự từ mới nhất đến cũ nhất.</p>
       </div>
-      <RouterLink :to="{ name: 'admin-check-in' }" class="button button-secondary">
-        Mở trang check-in
-      </RouterLink>
     </div>
 
     <div v-if="loading" class="state-box" role="status" aria-live="polite">

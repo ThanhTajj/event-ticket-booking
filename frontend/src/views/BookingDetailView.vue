@@ -52,6 +52,14 @@ const issuedTickets = computed(() => {
   }))
 })
 
+const canManageBooking = computed(() => {
+  return (
+    booking.value?.status === 'PENDING_PAYMENT' &&
+    booking.value?.expires_at &&
+    new Date(booking.value.expires_at).getTime() > Date.now()
+  )
+})
+
 async function load() {
   controller?.abort()
   const current = new AbortController()
@@ -73,8 +81,9 @@ async function load() {
 }
 
 async function cancel() {
-  if (!booking.value || !canCancelBookingStatus(booking.value.status) ||
-      bookingStore.isCancelling(booking.value.code)) return
+  if (!canManageBooking.value ||
+    !canCancelBookingStatus(booking.value.status) ||
+    bookingStore.isCancelling(booking.value.code)) return
   return confirmDialog({
     title: 'Xác nhận hủy đơn đặt vé?',
     message: 'Bạn có chắc chắn muốn hủy đơn đặt vé này? Vé đang giữ sẽ được hoàn lại và thao tác không thể hoàn tác.',
@@ -146,13 +155,13 @@ onBeforeUnmount(() => {
       </section>
       <p v-if="cancelError" class="error" role="alert">{{ cancelError }}</p>
       <RouterLink
-        v-if="booking.status === 'PENDING_PAYMENT'"
+        v-if="canManageBooking"
         class="button"
         :to="{ name: 'checkout', params: { id: booking.code } }"
       >
         Tiếp tục thanh toán
       </RouterLink>
-      <button v-if="canCancelBookingStatus(booking.status)" type="button" :disabled="bookingStore.isCancelling(booking.code)" @click="cancel">{{ bookingStore.isCancelling(booking.code) ? 'Đang hủy…' : 'Hủy đặt vé' }}</button>
+      <button v-if="canManageBooking && canCancelBookingStatus(booking.status)" type="button" :disabled="bookingStore.isCancelling(booking.code)" @click="cancel">{{ bookingStore.isCancelling(booking.code) ? 'Đang hủy…' : 'Hủy đặt vé' }}</button>
     </article>
   </section>
 </template>

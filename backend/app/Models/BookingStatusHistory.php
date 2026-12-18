@@ -11,6 +11,7 @@ class BookingStatusHistory extends Model
 
     protected $fillable = [
         'booking_id',
+        'actor_id',
         'from_status',
         'reason',
         'created_at',
@@ -19,6 +20,7 @@ class BookingStatusHistory extends Model
     protected function casts(): array
     {
         return [
+            'actor_id' => 'integer',
             'created_at' => 'datetime',
         ];
     }
@@ -26,5 +28,10 @@ class BookingStatusHistory extends Model
     public function booking(): BelongsTo
     {
         return $this->belongsTo(Booking::class);
+    }
+
+    public function actor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'actor_id');
     }
 }

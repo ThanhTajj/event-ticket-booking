@@ -346,9 +346,6 @@ onBeforeUnmount(() => {
           <div v-if="isExpired" class="notice notice-warning" role="alert">
             Đã hết thời gian thanh toán. Không tạo thêm thanh toán hoặc vé; hệ thống sẽ chỉ hiển thị giao dịch nếu backend xác nhận.
           </div>
-          <div v-else class="notice">
-            Sau khi chuyển khoản, trang sẽ tự kiểm tra trạng thái khoảng 4 giây một lần. Chỉ giao dịch webhook được backend xác minh mới được ghi nhận.
-          </div>
           <div v-if="pollingError" class="notice notice-error" role="alert">
             <p>{{ pollingError }}</p>
             <button type="button" class="button-secondary" @click="refreshPayment">Thử tải lại trạng thái</button>

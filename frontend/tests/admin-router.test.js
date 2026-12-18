@@ -56,7 +56,7 @@ test('the event list is the home page and the legacy URL redirects to it', async
 })
 
 test('admin routes redirect guests and deny non-admin users', async () => {
-  for (const path of ['/admin', '/admin/events', '/admin/check-in', '/admin/check-in/history', '/my-tickets', '/my-tickets/1']) {
+  for (const path of ['/admin', '/admin/events', '/admin/payment-reviews', '/admin/payment-reviews/1', '/admin/payment-statistics', '/admin/check-in', '/admin/check-in/history', '/my-tickets', '/my-tickets/1']) {
     await router.push(path)
     assert.equal(router.currentRoute.value.name, 'login')
     assert.equal(router.currentRoute.value.query.redirect, path)
@@ -64,6 +64,12 @@ test('admin routes redirect guests and deny non-admin users', async () => {
   auth.token = 'test-token'
   auth.user = { id: 2, role: 'user' }
   await router.push('/admin/events')
+  assert.equal(router.currentRoute.value.name, 'forbidden')
+  await router.push('/admin/payment-reviews')
+  assert.equal(router.currentRoute.value.name, 'forbidden')
+  await router.push('/admin/payment-reviews/1')
+  assert.equal(router.currentRoute.value.name, 'forbidden')
+  await router.push('/admin/payment-statistics')
   assert.equal(router.currentRoute.value.name, 'forbidden')
   await router.push('/admin/check-in')
   assert.equal(router.currentRoute.value.name, 'forbidden')
@@ -92,6 +98,15 @@ test('verified admins can access the dashboard, events, scanner and check-in his
   assert.equal(router.currentRoute.value.name, 'admin')
   await router.push('/admin/events')
   assert.equal(router.currentRoute.value.name, 'admin-events')
+  assert.equal(router.currentRoute.value.meta.requiresAdmin, true)
+  await router.push('/admin/payment-reviews')
+  assert.equal(router.currentRoute.value.name, 'admin-payment-reviews')
+  assert.equal(router.currentRoute.value.meta.requiresAdmin, true)
+  await router.push('/admin/payment-reviews/12')
+  assert.equal(router.currentRoute.value.name, 'admin-payment-review-detail')
+  assert.equal(router.currentRoute.value.meta.requiresAdmin, true)
+  await router.push('/admin/payment-statistics')
+  assert.equal(router.currentRoute.value.name, 'admin-payment-statistics')
   assert.equal(router.currentRoute.value.meta.requiresAdmin, true)
   await router.push('/admin/check-in')
   assert.equal(router.currentRoute.value.name, 'admin-check-in')

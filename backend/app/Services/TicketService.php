@@ -3,13 +3,54 @@
 namespace App\Services;
 
 use App\Enums\BookingStatus;
+use App\Models\Booking;
+use App\Models\BookingItem;
 use App\Models\Ticket;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Carbon;
+use RuntimeException;
 
 class TicketService
 {
+    /**
+     * Issue tickets once for an already-locked confirmed booking inside a DB transaction.
+     *
+     * @param  EloquentCollection<int, BookingItem>|null  $items
+     * @return EloquentCollection<int, Ticket>
+     */
+    public function issueForBooking(
+        Booking $booking,
+        ?EloquentCollection $items = null,
+        ?Carbon $issuedAt = null
+    ): EloquentCollection {
+        if (Ticket::query()->where('booking_id', $booking->id)->lockForUpdate()->exists()) {
+            throw new RuntimeException('Tickets have already been issued for this booking.');
+        }
+
+        $issuedAt ??= now()->utc();
+        $items ??= $booking->bookingItems()
+            ->orderBy('id')
+            ->get(['id', 'booking_id', 'ticket_type_id', 'quantity']);
+
+        $issued = new EloquentCollection;
+
+        foreach ($items as $item) {
+            for ($ticket = 0; $ticket < (int) $item->quantity; $ticket++) {
+                $issued->push($item->tickets()->forceCreate([
+                    'booking_id' => $booking->id,
+                    'ticket_code' => 'TK-'.strtoupper(bin2hex(random_bytes(16))),
+                    'status' => 'VALID',
+                    'issued_at' => $issuedAt,
+                ]));
+            }
+        }
+
+        return $issued;
+    }
+
     public function listForUser(User $user, int $perPage, int $page): LengthAwarePaginator
     {
         return $this->withDisplayRelations(

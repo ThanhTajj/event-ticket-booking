@@ -34,6 +34,14 @@ export function formatStatusReason(reason) {
     'Booking created.': 'Đơn đặt vé đã được tạo.',
     'Booking cancelled by owner.': 'Chủ đơn đã hủy đặt vé.',
     'Booking expired after the payment deadline.': 'Đơn đặt vé đã hết hạn thanh toán.',
+    'SePay payment confirmed.': 'Thanh toán SePay đã được xác nhận.',
+    'Payment received after the booking could be confirmed.': 'Nhận được thanh toán sau khi đơn hết hạn hoặc đã hủy.',
+    'Admin confirmed late payment and issued tickets.': 'Quản trị viên đã xác nhận thanh toán trễ và phát hành vé.',
+    'Manual refund completed.': 'Đã hoàn tất hoàn tiền thủ công.',
+  }
+  if (typeof reason === 'string' && reason.startsWith('Manual refund completed (Ref: ')) {
+    const ref = reason.slice('Manual refund completed (Ref: '.length).replace(/\)\.?$/, '')
+    return `Đã hoàn tất hoàn tiền thủ công (Mã tham chiếu: ${ref}).`
   }
   return reasons[reason] || reason
 }

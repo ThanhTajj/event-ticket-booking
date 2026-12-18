@@ -23,12 +23,26 @@ class Payment extends Model
             'paid_at' => 'datetime',
             'provider_transaction_date' => 'datetime',
             'provider_payload' => 'array',
+            'refund_requested_by' => 'integer',
+            'refund_requested_at' => 'datetime',
+            'refunded_by' => 'integer',
+            'refunded_at' => 'datetime',
         ];
     }
 
     public function booking(): BelongsTo
     {
         return $this->belongsTo(Booking::class);
+    }
+
+    public function refundRequestedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'refund_requested_by');
+    }
+
+    public function refundedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'refunded_by');
     }
 
     public function webhookEvents(): HasMany

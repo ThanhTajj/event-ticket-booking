@@ -110,6 +110,24 @@ const routes = [
         meta: { title: 'Chi tiết vé đã bán' },
       },
       {
+        path: 'payment-reviews',
+        name: 'admin-payment-reviews',
+        component: () => import('../views/AdminPaymentReviewsView.vue'),
+        meta: { title: 'Kiểm tra thanh toán' },
+      },
+      {
+        path: 'payment-reviews/:id',
+        name: 'admin-payment-review-detail',
+        component: () => import('../views/AdminPaymentReviewDetailView.vue'),
+        meta: { title: 'Chi tiết kiểm tra thanh toán' },
+      },
+      {
+        path: 'payment-statistics',
+        name: 'admin-payment-statistics',
+        component: () => import('../views/AdminPaymentStatisticsView.vue'),
+        meta: { title: 'Thống kê thanh toán' },
+      },
+      {
         path: 'check-in',
         name: 'admin-check-in',
         component: () => import('../views/AdminCheckInView.vue'),
