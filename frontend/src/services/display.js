@@ -16,6 +16,8 @@ const statuses = {
   VALID: 'Còn hiệu lực',
   USED: 'Đã sử dụng',
   VOID: 'Đã vô hiệu hóa',
+  CHECKED_IN: 'Đã check-in',
+  NOT_CHECKED_IN: 'Chưa check-in',
 }
 
 const errorCodes = {

@@ -7,7 +7,7 @@ const routes = [
     path: '/',
     name: 'home',
     component: () => import('../views/EventListView.vue'),
-    meta: { title: 'Sự kiện' },
+    meta: { title: 'Trang chủ' },
   },
   {
     path: '/events',
@@ -96,6 +96,18 @@ const routes = [
         name: 'admin-events',
         component: () => import('../views/AdminView.vue'),
         meta: { title: 'Quản lý sự kiện' },
+      },
+      {
+        path: 'tickets',
+        name: 'admin-tickets',
+        component: () => import('../views/AdminSoldTicketsView.vue'),
+        meta: { title: 'Quản lý vé đã bán' },
+      },
+      {
+        path: 'tickets/:id',
+        name: 'admin-ticket-detail',
+        component: () => import('../views/AdminSoldTicketDetailView.vue'),
+        meta: { title: 'Chi tiết vé đã bán' },
       },
       {
         path: 'check-in',

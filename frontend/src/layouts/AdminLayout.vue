@@ -50,6 +50,7 @@ async function logout() {
       <nav id="admin-navigation" class="admin-navigation" :class="{ open: menuOpen }" aria-label="Điều hướng quản trị">
         <RouterLink :to="{ name: 'admin' }" exact-active-class="active">Tổng quan</RouterLink>
         <RouterLink :to="{ name: 'admin-events' }" exact-active-class="active">Quản lý sự kiện</RouterLink>
+        <RouterLink :to="{ name: 'admin-tickets' }" active-class="active">Vé đã bán</RouterLink>
         <RouterLink :to="{ name: 'admin-check-in' }" exact-active-class="active">Check-in</RouterLink>
         <RouterLink :to="{ name: 'admin-check-in-history' }" exact-active-class="active">Lịch sử check-in</RouterLink>
         <RouterLink to="/">Quay lại trang chủ</RouterLink>

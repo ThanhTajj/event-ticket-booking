@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AdminTicketController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BookingController;
 use App\Http\Controllers\Api\V1\CheckInController;
@@ -34,6 +35,8 @@ Route::prefix('v1')->group(function () {
         Route::get('/tickets/{ticket}', [TicketController::class, 'show']);
 
         Route::middleware('admin')->prefix('admin')->group(function () {
+            Route::get('/tickets', [AdminTicketController::class, 'index']);
+            Route::get('/tickets/{ticket}', [AdminTicketController::class, 'show']);
             Route::post('/check-ins/lookup', [CheckInController::class, 'lookup']);
             Route::post('/check-ins', [CheckInController::class, 'store']);
             Route::get('/check-ins', [CheckInController::class, 'index']);
