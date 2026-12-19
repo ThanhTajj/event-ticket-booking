@@ -229,7 +229,22 @@ async function transition(entry, action) {
         <div><dt>Trạng thái</dt><dd>{{ formatStatus(entry.event.status) }}</dd></div>
         <template v-if="expandedId === entry.event.id">
           <div><dt>Mô tả</dt><dd>{{ entry.event.description || 'Không có' }}</dd></div>
-          <div><dt>Đường dẫn ảnh</dt><dd>{{ entry.event.image_path || 'Không có' }}</dd></div>
+          <div>
+            <dt>Ảnh sự kiện</dt>
+            <dd>
+              <img
+                v-if="entry.event.image_url"
+                :src="entry.event.image_url"
+                alt="Ảnh sự kiện"
+                class="event-image-preview"
+                @error="(event) => {
+                  console.error('Không tải được ảnh:', event.target.src)
+                  event.target.style.display = 'none'
+                }"
+              />
+              <span v-else>Không có ảnh</span>
+            </dd>
+          </div>
           <div><dt>Mở bán</dt><dd>{{ dateFormat.format(new Date(entry.event.sale_start_at)) }}</dd></div>
           <div><dt>Kết thúc bán</dt><dd>{{ dateFormat.format(new Date(entry.event.sale_end_at)) }}</dd></div>
         </template>
@@ -275,4 +290,11 @@ dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
 dt { font-weight: 700; }
 dd { margin: 0; white-space: pre-wrap; }
 .event-actions { margin-top: var(--space-4); }
+.event-image-preview {
+  display: block;
+  width: 180px;
+  max-height: 120px;
+  object-fit: cover;
+  border-radius: 8px;
+}
 </style>

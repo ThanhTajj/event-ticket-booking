@@ -287,6 +287,71 @@ class AdminPaymentStatisticsTest extends TestCase
         }
     }
 
+    public function test_statistics_and_transactions_reflect_failed_payments_after_expire_and_cancel(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-18 12:00:00', 'UTC'));
+
+        try {
+            $admin = $this->createUser('admin');
+            $customer = $this->createUser('user');
+            $event = $this->createEvent($admin, 'Transition Stats Event');
+
+            $expiredBooking = $this->createBooking(
+                $customer,
+                $event,
+                BookingStatus::PENDING_PAYMENT->value,
+                '100000.00',
+                '2026-12-18 11:00:00'
+            );
+            $expiredPayment = $this->createPayment(
+                $expiredBooking,
+                PaymentStatus::PENDING->value,
+                '100000.00',
+                null,
+                '2026-12-18 10:00:00',
+                '2026-12-18 11:00:00'
+            );
+
+            $cancelledBooking = $this->createBooking(
+                $customer,
+                $event,
+                BookingStatus::PENDING_PAYMENT->value,
+                '120000.00',
+                '2026-12-18 13:00:00'
+            );
+            $cancelledPayment = $this->createPayment(
+                $cancelledBooking,
+                PaymentStatus::PENDING->value,
+                '120000.00',
+                null,
+                '2026-12-18 10:30:00',
+                '2026-12-18 13:00:00'
+            );
+
+            $this->artisan('bookings:expire')->assertSuccessful();
+            $this->actingAs($customer, 'sanctum')
+                ->postJson('/api/v1/bookings/'.$cancelledBooking->id.'/cancel')
+                ->assertOk();
+
+            $response = $this->actingAs($admin, 'sanctum')
+                ->getJson('/api/v1/admin/payment-statistics?from=2026-12-18&to=2026-12-18&period=day&timezone=UTC')
+                ->assertOk()
+                ->assertJsonPath('data.overview.pending_payments', 0)
+                ->assertJsonPath('data.overview.active_pending_payments', 0)
+                ->assertJsonPath('data.overview.expired_pending_payments', 0)
+                ->assertJsonPath('data.overview.cancelled_pending_payments', 0)
+                ->assertJsonPath('data.overview.failed_payments', 2);
+
+            $transactions = collect($response->json('data.transactions'))->keyBy('id');
+            $this->assertSame(PaymentStatus::FAILED->value, $transactions[$expiredPayment->id]['status']);
+            $this->assertSame(BookingStatus::EXPIRED->value, $transactions[$expiredPayment->id]['booking']['status']);
+            $this->assertSame(PaymentStatus::FAILED->value, $transactions[$cancelledPayment->id]['status']);
+            $this->assertSame(BookingStatus::CANCELLED->value, $transactions[$cancelledPayment->id]['booking']['status']);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_statistics_respect_paid_at_day_boundaries_and_timezone(): void
     {
         $admin = $this->createUser('admin');

@@ -51,11 +51,41 @@
       DB_DATABASE: ${DB_DATABASE}
       DB_USERNAME: ${DB_USERNAME}
       DB_PASSWORD: ${DB_PASSWORD}
-    command: >
-      sh -c "composer install --no-interaction --prefer-dist &&
-      until php artisan tinker --execute=\"exit(\\Illuminate\\Support\\Facades\\Schema::hasTable(\\\"bookings\\\") && \\Illuminate\\Support\\Facades\\Schema::hasTable(\\\"booking_items\\\") && \\Illuminate\\Support\\Facades\\Schema::hasTable(\\\"booking_status_histories\\\") && \\Illuminate\\Support\\Facades\\Schema::hasTable(\\\"ticket_types\\\") && \\Illuminate\\Support\\Facades\\Schema::hasTable(\\\"cache_locks\\\") ? 0 : 1);\" >/dev/null 2>&1;
-      do echo 'Waiting for database migrations: bookings, booking_items, booking_status_histories, ticket_types, and cache_locks tables are required...'; sleep 5; done &&
-      php artisan schedule:work --no-interaction"
+    
+    command:
+      - sh
+      - -c
+      - |
+        composer install --no-interaction --prefer-dist
+
+        until php -r '
+          require "vendor/autoload.php";
+          $$app = require "bootstrap/app.php";
+          $$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+          $$tables = [
+            "bookings",
+            "booking_items",
+            "booking_status_histories",
+            "ticket_types",
+            "cache_locks"
+          ];
+
+          foreach ($$tables as $$table) {
+            if (!Illuminate\Support\Facades\Schema::hasTable($$table)) {
+              exit(1);
+            }
+          }
+
+          exit(0);
+        ' >/dev/null 2>&1
+        do
+          echo "Waiting for database migrations: required tables are not ready..."
+          sleep 5
+        done
+
+        echo "Database is ready. Starting scheduler..."
+        exec php artisan schedule:work --no-interaction
     depends_on:
       mysql:
         condition: service_healthy

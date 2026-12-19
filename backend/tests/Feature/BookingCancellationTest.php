@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Enums\PaymentStatus;
 use App\Models\Booking;
 use App\Models\BookingItem;
 use App\Models\Event;
+use App\Models\Payment;
 use App\Models\TicketType;
 use App\Models\User;
 use Illuminate\Support\Facades\Config;
@@ -220,6 +222,65 @@ class BookingCancellationTest extends TestCase
 
         $this->assertSame(0, $ticketType->fresh()->reserved_quantity);
         $this->assertDatabaseCount('booking_status_histories', 1);
+    }
+
+    public function test_cancelling_booking_marks_only_pending_payments_as_failed(): void
+    {
+        $owner = $this->createUser();
+        $event = $this->createEvent();
+        $ticketType = $this->createTicketType($event, ['reserved_quantity' => 2]);
+        $booking = $this->createBooking($owner, $event);
+        $this->createItem($booking, $ticketType, 2);
+
+        $pending = $this->createPayment($booking, PaymentStatus::PENDING->value);
+        $succeeded = $this->createPayment($booking, PaymentStatus::SUCCEEDED->value);
+        $refundPending = $this->createPayment($booking, PaymentStatus::REFUND_PENDING->value);
+        $refunded = $this->createPayment($booking, PaymentStatus::REFUNDED->value);
+
+        $this->actingAs($owner, 'sanctum')
+            ->postJson('/api/v1/bookings/'.$booking->code.'/cancel')
+            ->assertOk()
+            ->assertJsonPath('data.booking.status', 'CANCELLED');
+
+        $this->assertSame(PaymentStatus::FAILED, $pending->fresh()->status);
+        $this->assertSame(PaymentStatus::SUCCEEDED, $succeeded->fresh()->status);
+        $this->assertSame(PaymentStatus::REFUND_PENDING, $refundPending->fresh()->status);
+        $this->assertSame(PaymentStatus::REFUNDED, $refunded->fresh()->status);
+    }
+
+    public function test_insufficient_reserved_inventory_keeps_pending_payment_unchanged(): void
+    {
+        $owner = $this->createUser();
+        $event = $this->createEvent();
+        $ticketType = $this->createTicketType($event, ['reserved_quantity' => 1]);
+        $booking = $this->createBooking($owner, $event);
+        $this->createItem($booking, $ticketType, 2);
+        $pending = $this->createPayment($booking, PaymentStatus::PENDING->value);
+
+        $this->actingAs($owner, 'sanctum')
+            ->postJson('/api/v1/bookings/'.$booking->id.'/cancel')
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'INSUFFICIENT_TICKETS');
+
+        $this->assertSame(PaymentStatus::PENDING, $pending->fresh()->status);
+    }
+
+    private function createPayment(Booking $booking, string $status): Payment
+    {
+        $reference = 'ETB'.strtoupper(bin2hex(random_bytes(16)));
+
+        return Payment::forceCreate([
+            'booking_id' => $booking->id,
+            'transaction_code' => $reference,
+            'transfer_content' => $reference,
+            'provider' => 'sepay',
+            'amount' => $booking->total_amount,
+            'status' => $status,
+            'expires_at' => $booking->expires_at,
+            'bank_code' => 'Vietcombank',
+            'account_number' => '1234567890',
+            'account_name' => 'EVENT TICKET BOOKING',
+        ]);
     }
 
     private function createUser(array $overrides = []): User

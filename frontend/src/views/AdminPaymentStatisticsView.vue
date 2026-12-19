@@ -147,6 +147,7 @@ const chartLayout = computed(() => {
   const padBottom = 38
   const plotHeight = 190
   const plotWidth = Math.max(520, points.length * (barWidth + gap) + padLeft + padRight)
+  const slotWidth = (plotWidth - padLeft - padRight) / Math.max(points.length, 1)
   const maxVal = maxRevenueInSeries.value > 0 ? maxRevenueInSeries.value : 1
   const labelStep = points.length > 16
     ? Math.ceil(points.length / 8)
@@ -172,7 +173,7 @@ const chartLayout = computed(() => {
   const bars = points.map((point, index) => {
     const value = Number(point.total_revenue) || 0
     const height = value > 0 ? Math.max(4, Math.round((value / maxVal) * plotHeight)) : 0
-    const x = padLeft + index * (barWidth + gap)
+    const x = padLeft + index * slotWidth + (slotWidth - barWidth) / 2
     const y = padTop + (plotHeight - height)
     const showLabel = labelIndices.has(index)
     return {
@@ -219,6 +220,7 @@ function statusClass(status) {
 function bookingStatusClass(status) {
   if (status === 'CONFIRMED') return 'status-succeeded'
   if (status === 'PAYMENT_REVIEW') return 'status-pending'
+  if (status === 'EXPIRED') return 'status-expired'
   if (status === 'CANCELLED') return 'status-failed'
   return ''
 }
@@ -541,8 +543,7 @@ onBeforeUnmount(() => {
         <p class="eyebrow">Báo cáo tài chính</p>
         <h1 id="payment-stats-title">Thống kê thanh toán</h1>
         <p>
-          Theo dõi doanh thu từ các giao dịch thanh toán thành công (tính theo thời điểm thanh toán thực tế
-          <code>paid_at</code>), tỷ lệ trạng thái giao dịch và hiệu suất theo từng sự kiện.
+          Theo dõi doanh thu từ các giao dịch thanh toán thành công, tỷ lệ trạng thái giao dịch và hiệu suất theo từng sự kiện.
         </p>
       </div>
     </header>
@@ -572,15 +573,6 @@ onBeforeUnmount(() => {
         <div class="field">
           <label for="stats-to">Ngày kết thúc</label>
           <input id="stats-to" v-model="toInput" type="date" required>
-        </div>
-
-        <div class="field">
-          <label for="stats-period">Nhóm biểu đồ theo</label>
-          <select id="stats-period" v-model="periodInput">
-            <option v-for="opt in STATISTICS_PERIOD_OPTIONS" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
         </div>
 
         <div class="field">
@@ -624,7 +616,7 @@ onBeforeUnmount(() => {
         <article class="kpi-card kpi-primary">
           <span class="kpi-label">Tổng số tiền thanh toán thành công</span>
           <strong class="kpi-value">{{ formatVnd(overview.total_revenue) }}</strong>
-          <small class="kpi-hint">Chỉ tính từ giao dịch SUCCEEDED thực tế</small>
+          <small class="kpi-hint">Chỉ tính từ giao dịch thành công thực tế</small>
         </article>
 
         <article class="kpi-card">
@@ -636,25 +628,25 @@ onBeforeUnmount(() => {
         <article class="kpi-card">
           <span class="kpi-label">Số giao dịch thất bại</span>
           <strong class="kpi-value text-danger">{{ overview.failed_payments }}</strong>
-          <small class="kpi-hint">Không tính vào doanh thu</small>
+          <small class="kpi-hint">Gồm thanh toán lỗi và giao dịch chờ từ đơn đã hết hạn hoặc đã hủy</small>
         </article>
 
         <article class="kpi-card">
           <span class="kpi-label">Giao dịch chờ còn hiệu lực</span>
           <strong class="kpi-value text-warn">{{ overview.active_pending_payments }}</strong>
-          <small class="kpi-hint">Booking đang chờ thanh toán và cả hai hạn chưa hết</small>
+          <small class="kpi-hint">Booking đang chờ thanh toán và chưa hết hạn</small>
         </article>
 
         <article class="kpi-card">
           <span class="kpi-label">Giao dịch chờ đã hết hiệu lực</span>
           <strong class="kpi-value text-muted">{{ overview.expired_pending_payments }}</strong>
-          <small class="kpi-hint">Payment hoặc booking đã hết hạn hoặc booking đã EXPIRED</small>
+          <small class="kpi-hint">Giao dịch chờ quá hạn</small>
         </article>
 
         <article class="kpi-card">
           <span class="kpi-label">Giao dịch chờ thuộc booking đã hủy</span>
           <strong class="kpi-value text-danger">{{ overview.cancelled_pending_payments }}</strong>
-          <small class="kpi-hint">Payment vẫn PENDING nhưng booking đã CANCELLED</small>
+          <small class="kpi-hint">Dữ liệu cũ còn chờ trên booking đã hủy</small>
         </article>
       </div>
 
@@ -684,6 +676,7 @@ onBeforeUnmount(() => {
           <svg
             class="revenue-chart"
             :viewBox="`0 0 ${chartLayout.width} ${chartLayout.height}`"
+            :style="{ width: `${chartLayout.width}px` }"
             role="img"
             aria-label="Biểu đồ doanh thu theo thời gian"
           >
@@ -734,7 +727,7 @@ onBeforeUnmount(() => {
           <div>
             <h2 id="status-breakdown-title">Phân bổ theo trạng thái giao dịch</h2>
             <p class="muted-note">
-              Tổng cộng {{ totalBreakdownCount }} lượt giao dịch trong khoảng thời gian đã chọn. Hoàn tiền (nếu có) là dữ liệu ghi nhận thủ công.
+              Tổng cộng {{ totalBreakdownCount }} lượt giao dịch trong khoảng thời gian đã chọn.
             </p>
           </div>
         </div>
@@ -750,7 +743,12 @@ onBeforeUnmount(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in statusBreakdown" :key="row.status">
+              <tr
+                v-for="row in statusBreakdown.filter(
+                  row => !['REFUND_PENDING', 'REFUNDED'].includes(row.status)
+                )"
+                :key="row.status"
+              >
                 <td data-label="Trạng thái">
                   <span class="status-pill" :class="statusClass(row.status)">
                     {{ formatStatus(row.status) }}
@@ -844,7 +842,7 @@ onBeforeUnmount(() => {
               v-model="transactionKeywordInput"
               type="search"
               maxlength="255"
-              placeholder="Mã giao dịch, mã giao dịch, mã booking, khách hàng hoặc sự kiện"
+              placeholder="Mã giao dịch, mã NCC, mã booking, khách hàng hoặc sự kiện"
             >
           </div>
 
@@ -852,7 +850,13 @@ onBeforeUnmount(() => {
             <label for="tx-status">Trạng thái giao dịch</label>
             <select id="tx-status" v-model="transactionStatusInput">
               <option value="">Tất cả trạng thái</option>
-              <option v-for="opt in PAYMENT_TRANSACTION_STATUS_OPTIONS" :key="opt.value" :value="opt.value">
+              <option
+                v-for="opt in PAYMENT_TRANSACTION_STATUS_OPTIONS.filter(
+                  opt => !['REFUND_PENDING', 'REFUNDED'].includes(opt.value)
+                )"
+                :key="opt.value"
+                :value="opt.value"
+              >
                 {{ opt.label }}
               </option>
             </select>
@@ -908,7 +912,7 @@ onBeforeUnmount(() => {
               <thead>
                 <tr>
                   <th scope="col">Mã giao dịch</th>
-                  <th scope="col">Mã giao dịch</th>
+                  <th scope="col">Mã NCC</th>
                   <th scope="col">Booking</th>
                   <th scope="col">Khách hàng</th>
                   <th scope="col">Sự kiện</th>
@@ -920,10 +924,10 @@ onBeforeUnmount(() => {
               </thead>
               <tbody>
                 <tr v-for="tx in transactions" :key="tx.id">
-                  <td data-label="Mã giao dịch">
-                    <strong class="mono">{{ tx.transaction_code }}</strong>
+                  <td data-label="Mã giao dịch" class="transaction-code-cell">
+                    <strong class="mono transaction-code">{{ tx.transaction_code }}</strong>
                   </td>
-                  <td data-label="Mã giao dịch">
+                  <td data-label="Mã NCC">
                     <span class="mono">{{ tx.provider_transaction_id || '—' }}</span>
                   </td>
                   <td data-label="Booking">
@@ -1060,7 +1064,14 @@ onBeforeUnmount(() => {
 }
 
 .chart-scroll { overflow-x: auto; padding-bottom: var(--space-2); }
-.revenue-chart { width: 100%; min-width: 520px; height: auto; display: block; }
+
+.revenue-chart {
+  display: block;
+  min-width: 520px;
+  max-width: none;
+  height: auto;
+}
+
 .chart-bar { fill: rgba(79, 70, 229, 0.78); transition: fill 120ms ease; cursor: pointer; }
 .chart-bar:hover, .chart-bar:focus, .chart-bar-active { fill: var(--color-primary); outline: none; }
 .chart-bar-empty { fill: #e2e8f0; }
@@ -1109,6 +1120,7 @@ td strong, td small { display: block; }
 .tx-filter-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .status-succeeded { background: #dcfce7; color: #166534; }
 .status-pending { background: #fef3c7; color: #92400e; }
+.status-expired { background: #e2e8f0; color: #334155; }
 .status-failed { background: #fee2e2; color: #991b1b; }
 .status-refund-pending { background: #ffedd5; color: #9a3412; }
 .status-refunded { background: #dbeafe; color: #1e40af; }
@@ -1138,6 +1150,20 @@ td strong, td small { display: block; }
     font-weight: 650;
   }
 }
+
+.transaction-code-cell {
+  max-width: 160px;
+  min-width: 120px;
+}
+
+.transaction-code {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
 @media (max-width: 520px) {
   .filter-actions button { width: 100%; }
   td { grid-template-columns: 1fr; gap: var(--space-1); }

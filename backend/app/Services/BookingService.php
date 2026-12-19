@@ -3,12 +3,14 @@
 namespace App\Services;
 
 use App\Enums\BookingStatus;
+use App\Enums\PaymentStatus;
 use App\Enums\TicketTypeStatus;
 use App\Exceptions\BookingConflictException;
 use App\Http\Resources\BookingResource;
 use App\Models\Booking;
 use App\Models\Event;
 use App\Models\IdempotencyKey;
+use App\Models\Payment;
 use App\Models\TicketType;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -62,6 +64,8 @@ class BookingService
                 );
             }
 
+            $pendingPaymentIds = $this->lockPendingPaymentIds($booking);
+
             $items = $booking->bookingItems()
                 ->get(['id', 'ticket_type_id', 'quantity']);
 
@@ -110,6 +114,8 @@ class BookingService
             $booking->status = 'CANCELLED';
             $booking->cancelled_at = $now;
             $booking->save();
+
+            $this->failLockedPendingPayments($pendingPaymentIds, $now);
 
             $booking->statusHistories()->forceCreate([
                 'from_status' => 'PENDING_PAYMENT',
@@ -196,6 +202,8 @@ class BookingService
             return;
         }
 
+        $pendingPaymentIds = $this->lockPendingPaymentIds($booking);
+
         $items = $booking->bookingItems()
             ->get(['id', 'ticket_type_id', 'quantity']);
 
@@ -248,12 +256,101 @@ class BookingService
         $booking->status = BookingStatus::EXPIRED->value;
         $booking->save();
 
+        $this->failLockedPendingPayments($pendingPaymentIds, $now);
+
         $this->recordStatusHistory($booking, [
             'from_status' => BookingStatus::PENDING_PAYMENT->value,
             'to_status' => BookingStatus::EXPIRED->value,
             'reason' => 'Booking expired after the payment deadline.',
             'created_at' => $now,
         ]);
+    }
+
+    /**
+     * Safely reconcile a single legacy PENDING payment belonging to an EXPIRED or CANCELLED booking.
+     *
+     * Lock ordering matches cancel(), expireLockedBooking(), and SepayWebhookService:
+     * bookings -> payments.
+     *
+     * @return 'updated'|'skipped'
+     */
+    public function reconcileLegacyPendingPayment(
+        int $paymentId,
+        int $bookingId,
+        ?Carbon $now = null
+    ): string {
+        $now ??= now()->utc();
+
+        return DB::transaction(function () use ($paymentId, $bookingId, $now): string {
+            /** @var Booking|null $booking */
+            $booking = Booking::query()
+                ->lockForUpdate()
+                ->find($bookingId);
+
+            if (
+                $booking === null
+                || ! in_array($booking->status, [
+                    BookingStatus::EXPIRED->value,
+                    BookingStatus::CANCELLED->value,
+                ], true)
+            ) {
+                return 'skipped';
+            }
+
+            /** @var Payment|null $payment */
+            $payment = Payment::query()
+                ->whereKey($paymentId)
+                ->where('booking_id', $booking->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($payment === null || $payment->status !== PaymentStatus::PENDING) {
+                return 'skipped';
+            }
+
+            $this->failLockedPendingPayments([$payment->id], $now);
+
+            return 'updated';
+        }, 3);
+    }
+
+    /**
+     * Lock PENDING payment IDs in ascending ID order after the booking lock
+     * and before ticket type locks to match SepayWebhookService lock ordering.
+     *
+     * @return array<int, int>
+     */
+    private function lockPendingPaymentIds(Booking $booking): array
+    {
+        return Payment::query()
+            ->where('booking_id', $booking->id)
+            ->where('status', PaymentStatus::PENDING->value)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+    }
+
+    /**
+     * Transition locked PENDING payments to FAILED without touching
+     * SUCCEEDED, REFUND_PENDING, or REFUNDED payments.
+     *
+     * @param  array<int, int>  $paymentIds
+     */
+    private function failLockedPendingPayments(array $paymentIds, Carbon $now): void
+    {
+        if ($paymentIds === []) {
+            return;
+        }
+
+        Payment::query()
+            ->whereIn('id', $paymentIds)
+            ->where('status', PaymentStatus::PENDING->value)
+            ->update([
+                'status' => PaymentStatus::FAILED->value,
+                'updated_at' => $now,
+            ]);
     }
 
     protected function recordStatusHistory(Booking $booking, array $attributes): void

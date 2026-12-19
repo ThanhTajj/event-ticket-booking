@@ -171,7 +171,7 @@ onMounted(load)
     <div class="section-heading">
       <div>
         <h3 id="ticket-types-title">Loại vé của sự kiện</h3>
-        <p>Quản lý giá và tồn kho. Thời gian bán dùng chung của sự kiện.</p>
+        <p>Quản lý giá và tồn kho.</p>
       </div>
       <button v-if="!formOpen" type="button" :disabled="busy" @click="openForm()">Tạo loại vé</button>
     </div>

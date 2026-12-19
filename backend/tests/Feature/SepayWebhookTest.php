@@ -504,6 +504,62 @@ class SepayWebhookTest extends TestCase
         ]);
     }
 
+    public function test_late_webhook_after_booking_expiration_recovers_failed_payment_to_succeeded_and_review(): void
+    {
+        [$payment, $booking, $ticketType] = $this->createPayableBooking([
+            'expires_at' => now()->subMinute(),
+        ]);
+
+        $this->assertSame(1, app(BookingService::class)->expireExpiredBookings());
+        $this->assertSame('EXPIRED', $booking->fresh()->status);
+        $this->assertSame(PaymentStatus::FAILED, $payment->fresh()->status);
+        $this->assertSame(0, $ticketType->fresh()->reserved_quantity);
+
+        $this->postWebhook($this->payload($payment))->assertOk();
+
+        $this->assertSame(PaymentStatus::SUCCEEDED, $payment->fresh()->status);
+        $this->assertSame('PAYMENT_REVIEW', $booking->fresh()->status);
+        $this->assertSame(0, $ticketType->fresh()->reserved_quantity);
+        $this->assertSame(0, $ticketType->fresh()->sold_quantity);
+        $this->assertSame(0, Ticket::query()->where('booking_id', $booking->id)->count());
+        $this->assertDatabaseHas('booking_status_histories', [
+            'booking_id' => $booking->id,
+            'from_status' => 'EXPIRED',
+            'to_status' => 'PAYMENT_REVIEW',
+        ]);
+        $this->assertDatabaseHas('webhook_events', [
+            'provider_event_id' => '900001',
+            'payment_id' => $payment->id,
+            'processing_outcome' => 'LATE_PAYMENT_REVIEW',
+        ]);
+    }
+
+    public function test_late_webhook_keeps_other_pending_payment_failed_when_booking_expires(): void
+    {
+        [$payment, $booking] = $this->createPayableBooking([
+            'expires_at' => now()->subMinute(),
+        ]);
+        $payment->forceFill(['status' => PaymentStatus::FAILED->value])->save();
+        $stalePending = Payment::forceCreate([
+            'booking_id' => $booking->id,
+            'transaction_code' => 'ETB'.strtoupper(bin2hex(random_bytes(16))),
+            'transfer_content' => 'ETB'.strtoupper(bin2hex(random_bytes(16))),
+            'provider' => 'sepay',
+            'amount' => '200000.00',
+            'status' => PaymentStatus::PENDING->value,
+            'expires_at' => $booking->expires_at,
+            'bank_code' => 'Vietcombank',
+            'account_number' => '1234567890',
+            'account_name' => 'EVENT TICKET BOOKING',
+        ]);
+
+        $this->postWebhook($this->payload($payment))->assertOk();
+
+        $this->assertSame(PaymentStatus::SUCCEEDED, $payment->fresh()->status);
+        $this->assertSame(PaymentStatus::FAILED, $stalePending->fresh()->status);
+        $this->assertSame('PAYMENT_REVIEW', $booking->fresh()->status);
+    }
+
     public function test_delayed_webhook_uses_bank_transaction_time_for_confirmation(): void
     {
         $expiresAt = now()->utc()->subMinute();

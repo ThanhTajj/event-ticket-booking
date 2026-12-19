@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Enums\PaymentStatus;
 use App\Exceptions\BookingConflictException;
 use App\Models\Booking;
 use App\Models\BookingItem;
 use App\Models\Event;
+use App\Models\Payment;
 use App\Models\TicketType;
 use App\Models\User;
 use App\Services\BookingService;
@@ -142,6 +144,7 @@ class BookingExpirationTest extends TestCase
         $owner = $this->createUser();
         $event = $this->createEvent();
         $booking = $this->createBooking($owner, $event, 'PENDING_PAYMENT', now()->subMinute());
+        $pending = $this->createPayment($booking, PaymentStatus::PENDING->value);
 
         $this->actingAs($owner, 'sanctum')
             ->postJson('/api/v1/bookings/'.$booking->code.'/cancel')
@@ -149,6 +152,32 @@ class BookingExpirationTest extends TestCase
             ->assertJsonPath('code', 'BOOKING_NOT_CANCELLABLE');
 
         $this->assertSame('EXPIRED', $booking->fresh()->status);
+        $this->assertSame(PaymentStatus::FAILED, $pending->fresh()->status);
+    }
+
+    public function test_expiring_booking_marks_only_pending_payments_as_failed(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-01 12:00:00', 'UTC'));
+        $user = $this->createUser();
+        $event = $this->createEvent();
+        $ticketType = $this->createTicketType($event, ['reserved_quantity' => 2]);
+        $booking = $this->createBooking($user, $event, 'PENDING_PAYMENT', now()->subMinute());
+        $this->createItem($booking, $ticketType, 2);
+
+        $pending = $this->createPayment($booking, PaymentStatus::PENDING->value);
+        $succeeded = $this->createPayment($booking, PaymentStatus::SUCCEEDED->value);
+        $refundPending = $this->createPayment($booking, PaymentStatus::REFUND_PENDING->value);
+        $refunded = $this->createPayment($booking, PaymentStatus::REFUNDED->value);
+
+        $this->artisan('bookings:expire', ['--limit' => 100])
+            ->assertSuccessful();
+
+        $this->assertSame('EXPIRED', $booking->fresh()->status);
+        $this->assertSame(0, $ticketType->fresh()->reserved_quantity);
+        $this->assertSame(PaymentStatus::FAILED, $pending->fresh()->status);
+        $this->assertSame(PaymentStatus::SUCCEEDED, $succeeded->fresh()->status);
+        $this->assertSame(PaymentStatus::REFUND_PENDING, $refundPending->fresh()->status);
+        $this->assertSame(PaymentStatus::REFUNDED, $refunded->fresh()->status);
     }
 
     public function test_history_failure_rolls_back_booking_and_inventory(): void
@@ -159,6 +188,7 @@ class BookingExpirationTest extends TestCase
         $ticketType = $this->createTicketType($event, ['reserved_quantity' => 2]);
         $booking = $this->createBooking($user, $event, 'PENDING_PAYMENT', now()->subMinute());
         $this->createItem($booking, $ticketType, 2);
+        $pending = $this->createPayment($booking, PaymentStatus::PENDING->value);
 
         $failingService = new class extends BookingService
         {
@@ -184,6 +214,7 @@ class BookingExpirationTest extends TestCase
 
         $this->assertTrue($failureOccurred, 'The expected database history failure did not occur.');
         $this->assertSame('PENDING_PAYMENT', $booking->fresh()->status);
+        $this->assertSame(PaymentStatus::PENDING, $pending->fresh()->status);
         $this->assertSame(2, $ticketType->fresh()->reserved_quantity);
         $this->assertDatabaseCount('booking_status_histories', 0);
     }
@@ -280,6 +311,24 @@ class BookingExpirationTest extends TestCase
             'quantity' => $quantity,
             'unit_price' => '10.00',
             'subtotal' => number_format(10 * $quantity, 2, '.', ''),
+        ]);
+    }
+
+    private function createPayment(Booking $booking, string $status): Payment
+    {
+        $reference = 'ETB'.strtoupper(bin2hex(random_bytes(16)));
+
+        return Payment::forceCreate([
+            'booking_id' => $booking->id,
+            'transaction_code' => $reference,
+            'transfer_content' => $reference,
+            'provider' => 'sepay',
+            'amount' => $booking->total_amount,
+            'status' => $status,
+            'expires_at' => $booking->expires_at,
+            'bank_code' => 'Vietcombank',
+            'account_number' => '1234567890',
+            'account_name' => 'EVENT TICKET BOOKING',
         ]);
     }
 
