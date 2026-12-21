@@ -31,11 +31,7 @@ class AdminPaymentReviewIndexRequest extends FormRequest
                 'sometimes',
                 'nullable',
                 'string',
-                Rule::in([
-                    BookingStatus::PAYMENT_REVIEW->value,
-                    BookingStatus::CONFIRMED->value,
-                    BookingStatus::CANCELLED->value,
-                ]),
+                Rule::in(array_column(BookingStatus::cases(), 'value'))
             ],
             'event_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'timezone' => ['sometimes', 'nullable', 'string', 'timezone:all_with_bc'],

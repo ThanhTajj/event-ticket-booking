@@ -636,18 +636,6 @@ onBeforeUnmount(() => {
           <strong class="kpi-value text-warn">{{ overview.active_pending_payments }}</strong>
           <small class="kpi-hint">Booking đang chờ thanh toán và chưa hết hạn</small>
         </article>
-
-        <article class="kpi-card">
-          <span class="kpi-label">Giao dịch chờ đã hết hiệu lực</span>
-          <strong class="kpi-value text-muted">{{ overview.expired_pending_payments }}</strong>
-          <small class="kpi-hint">Giao dịch chờ quá hạn</small>
-        </article>
-
-        <article class="kpi-card">
-          <span class="kpi-label">Giao dịch chờ thuộc booking đã hủy</span>
-          <strong class="kpi-value text-danger">{{ overview.cancelled_pending_payments }}</strong>
-          <small class="kpi-hint">Dữ liệu cũ còn chờ trên booking đã hủy</small>
-        </article>
       </div>
 
       <section class="panel-card" aria-labelledby="chart-title">
@@ -676,7 +664,6 @@ onBeforeUnmount(() => {
           <svg
             class="revenue-chart"
             :viewBox="`0 0 ${chartLayout.width} ${chartLayout.height}`"
-            :style="{ width: `${chartLayout.width}px` }"
             role="img"
             aria-label="Biểu đồ doanh thu theo thời gian"
           >
@@ -821,7 +808,7 @@ onBeforeUnmount(() => {
         </template>
       </section>
 
-      <section class="panel-card" aria-labelledby="transactions-list-title">
+      <!-- <section class="panel-card" aria-labelledby="transactions-list-title">
         <div class="panel-header">
           <div>
             <h2 id="transactions-list-title">Danh sách giao dịch thanh toán</h2>
@@ -980,7 +967,7 @@ onBeforeUnmount(() => {
             @change="changeTransactionsPage"
           />
         </template>
-      </section>
+      </section> -->
     </template>
   </section>
 </template>

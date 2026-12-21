@@ -49,9 +49,6 @@ class AdminPaymentReviewService
         $to = $this->parseDateBoundary($filters['to'] ?? null, true, $timezone);
 
         return Booking::query()
-            ->where(function (Builder $scopeQuery): void {
-                $this->applyPaymentReviewScope($scopeQuery);
-            })
             ->with([
                 'user:id,name,email',
                 'event:id,name,slug,location,start_at,end_at,status',

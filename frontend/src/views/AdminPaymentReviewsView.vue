@@ -296,8 +296,8 @@ onBeforeUnmount(() => {
     <header class="page-heading">
       <div>
         <p class="eyebrow">Quản trị thanh toán</p>
-        <h1 id="payment-reviews-title">Kiểm tra thanh toán &amp; hoàn tiền thủ công</h1>
-        <p>Xử lý các đơn nhận thanh toán trễ sau khi hết hạn hoặc đã hủy, xác nhận cấp vé khi đủ tồn kho hoặc ghi nhận hoàn tiền thủ công.</p>
+        <h1 id="payment-reviews-title">Quản lý đơn đặt vé</h1>
+        <p>Theo dõi tất cả đơn đặt vé, trạng thái booking và tình trạng thanh toán.</p>
       </div>
     </header>
 
@@ -373,7 +373,7 @@ onBeforeUnmount(() => {
       </div>
     </form>
 
-    <LoadingState v-if="loading" message="Đang tải danh sách đơn cần kiểm tra thanh toán…" />
+    <LoadingState v-if="loading" message="Đang tải danh sách đơn đặt vé…" />
 
     <ErrorState
       v-else-if="errorMessage"
@@ -384,19 +384,24 @@ onBeforeUnmount(() => {
 
     <EmptyState
       v-else-if="!paymentReviews.length"
-      title="Không có đơn cần kiểm tra thanh toán"
+      title="Không có đơn đặt vé"
       :description="hasActiveFilters
         ? 'Không tìm thấy đơn đặt vé nào khớp với bộ lọc hiện tại.'
-        : 'Hiện chưa có đơn đặt vé nào ở trạng thái rà soát thanh toán hoặc chờ hoàn tiền thủ công.'"
+        : 'Hiện chưa có đơn đặt vé nào.'"
     >
-      <button v-if="hasActiveFilters" type="button" class="button-secondary" @click="resetFilters">
+      <button
+        v-if="hasActiveFilters"
+        type="button"
+        class="button-secondary"
+        @click="resetFilters"
+      >
         Xóa bộ lọc
       </button>
     </EmptyState>
 
     <template v-else>
       <div class="table-summary">
-        <strong>{{ pagination.total }} đơn thuộc diện rà soát / hoàn tiền</strong>
+        <strong>{{ pagination.total }} đơn đặt vé</strong>
         <span>Trang {{ pagination.current_page }} / {{ pagination.last_page }} · Múi giờ {{ clientTimezone }}</span>
       </div>
 
@@ -404,7 +409,7 @@ onBeforeUnmount(() => {
         <table>
           <thead>
             <tr>
-              <th scope="col">Mã đơn</th>
+              <th scope="col" class="booking-code-column">Mã đơn</th>
               <th scope="col">Khách hàng</th>
               <th scope="col">Sự kiện &amp; vé</th>
               <th scope="col">Số tiền</th>
@@ -416,9 +421,15 @@ onBeforeUnmount(() => {
           </thead>
           <tbody>
             <tr v-for="review in paymentReviews" :key="review.id">
-              <td data-label="Mã đơn">
-                <strong class="mono">{{ review.code }}</strong>
-                <small v-if="review.payment" class="mono">{{ review.payment.payment_code }}</small>
+              <td data-label="Mã đơn" class="booking-code-column">
+                <strong class="mono" :title="review.code">{{ review.code }}</strong>
+                <small
+                  v-if="review.payment"
+                  class="mono"
+                  :title="review.payment.payment_code"
+                >
+                  {{ review.payment.payment_code }}
+                </small>
               </td>
               <td data-label="Khách hàng">
                 <strong>{{ review.customer.name }}</strong>
@@ -426,13 +437,14 @@ onBeforeUnmount(() => {
               </td>
               <td data-label="Sự kiện &amp; vé">
                 <strong>{{ review.event.name }}</strong>
+                <small class="muted-note">Mã sự kiện: #{{ review.event.id }}</small>
                 <small>{{ summarizeTickets(review.ticket_items) }}</small>
               </td>
               <td data-label="Số tiền">
                 <strong>{{ formatVnd(review.total_amount) }}</strong>
-                <small v-if="review.payment?.amount_received">
+                <!-- <small v-if="review.payment?.amount_received">
                   Thực nhận: {{ formatVnd(review.payment.amount_received) }}
-                </small>
+                </small> -->
               </td>
               <td data-label="Thanh toán">
                 <span
@@ -454,11 +466,13 @@ onBeforeUnmount(() => {
               </td>
               <td data-label="Thao tác">
                 <RouterLink
+                  v-if="review.status === 'PAYMENT_REVIEW'"
                   :to="{ name: 'admin-payment-review-detail', params: { id: review.id } }"
                   class="button button-secondary action-link"
                 >
                   Xem &amp; xử lý
                 </RouterLink>
+                <span v-else>—</span>
               </td>
             </tr>
           </tbody>
@@ -516,7 +530,11 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: var(--color-surface);
 }
-table { width: 100%; border-collapse: collapse; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+}
 th, td {
   padding: var(--space-4);
   border-bottom: 1px solid var(--color-border);
@@ -527,12 +545,24 @@ th {
   color: var(--color-text-muted);
   background: rgba(79, 70, 229, 0.04);
   font-size: 0.875rem;
+  white-space: nowrap;
 }
 tr:last-child td { border-bottom: 0; }
 td strong, td small { display: block; }
 td small { margin-top: var(--space-1); color: var(--color-text-muted); }
 .mono { font-family: ui-monospace, monospace; font-size: 0.875rem; }
+.booking-code-column {
+  min-width: 120px;
+  max-width: 160px;
+}
 
+.booking-code-column .mono {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
 .status-pill {
   display: inline-block;
   padding: 0.25rem 0.65rem;
